@@ -13,6 +13,20 @@ import numpy as np
 import pandas as pd
 
 
+def rebase(equity: pd.Series, starting_balance: float) -> pd.Series:
+    """Rescale an equity curve so it starts at ``starting_balance``.
+
+    Lives here rather than in the engine because both the strategy curve and
+    the benchmark curves need it: benchmarks are simulated over the full
+    warmup+evaluation frame and then sliced to the evaluation window, at which
+    point they must be re-anchored to the same starting capital the strategy
+    is anchored to or the comparison is not like-for-like.
+    """
+    if equity.empty or equity.iloc[0] == 0:
+        return equity
+    return equity / equity.iloc[0] * starting_balance
+
+
 def periodic_returns(equity_curve: pd.Series) -> pd.Series:
     return equity_curve.pct_change().dropna()
 

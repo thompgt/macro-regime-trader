@@ -19,7 +19,7 @@ import pandas as pd
 import streamlit as st
 
 from macro_regime_trader.backtest.analytics import compute_metrics
-from macro_regime_trader.backtest.benchmarks import buy_and_hold_equity, dma_crossover_equity
+from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
 from macro_regime_trader.backtest.engine import BacktestResult, run_backtest_from
 from macro_regime_trader.config import get_settings
 from macro_regime_trader.data.yfinance_provider import YFinanceProvider
@@ -74,21 +74,20 @@ def fetch_and_run(
         return ohlcv, None  # type: ignore[return-value]
 
     result = run_backtest_from(ohlcv, evaluation_start, settings)
-    return ohlcv.loc[result.equity_curve.index], result
+    # The *full* frame is returned, warmup bars included, because the benchmarks
+    # must be warmed on the same history the strategy was.
+    return ohlcv, result
 
 
 def build_equity_comparison(result: BacktestResult, ohlcv: pd.DataFrame, settings) -> pd.DataFrame:
-    """Combine strategy equity with benchmark curves into one DataFrame for charting."""
-    bh = buy_and_hold_equity(ohlcv, settings)
-    dma = dma_crossover_equity(ohlcv, settings)
-    combined = pd.DataFrame(
-        {
-            "strategy": result.equity_curve,
-            "buy_and_hold": bh,
-            "dma_crossover": dma,
-        }
-    )
-    return combined
+    """Combine strategy equity with benchmark curves into one DataFrame for charting.
+
+    ``ohlcv`` is the full warmup+evaluation frame; the benchmarks are simulated
+    across all of it and then sliced to the strategy's reported window, so the
+    200-DMA benchmark is not stranded in cash through a warmup the strategy got.
+    """
+    benchmarks = evaluate_benchmarks(ohlcv, result.equity_curve.index, settings)
+    return pd.DataFrame({"strategy": result.equity_curve, **benchmarks})
 
 
 def latest_regime(regimes: pd.Series) -> str | None:

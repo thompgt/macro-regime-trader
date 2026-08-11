@@ -10,7 +10,7 @@ import click
 import pandas as pd
 
 from macro_regime_trader.backtest.analytics import compute_metrics
-from macro_regime_trader.backtest.benchmarks import buy_and_hold_equity, dma_crossover_equity
+from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
 from macro_regime_trader.backtest.engine import (
     chain_walk_forward_equity,
     run_backtest_from,
@@ -84,13 +84,12 @@ def backtest(ticker: str, start: str, end: str | None, interval: str, walk_forwa
         strategy_equity = result.equity_curve
         click.echo(f"Mean exposure: {result.exposure.mean():.2f}x\n")
 
-    benchmark_index = strategy_equity.index
-    bench_ohlcv = ohlcv.loc[benchmark_index]
-    rows = {
-        "strategy": compute_metrics(strategy_equity),
-        "buy_and_hold": compute_metrics(buy_and_hold_equity(bench_ohlcv, settings)),
-        "dma_crossover": compute_metrics(dma_crossover_equity(bench_ohlcv, settings)),
-    }
+    # Benchmarks are simulated over the whole fetched frame (warmup included)
+    # and only then sliced to the reported window, so the DMA benchmark is not
+    # stuck in cash through a warmup the strategy was handed for free.
+    benchmarks = evaluate_benchmarks(ohlcv, strategy_equity.index, settings)
+    rows = {"strategy": compute_metrics(strategy_equity)}
+    rows.update({name: compute_metrics(curve) for name, curve in benchmarks.items()})
     click.echo(_format_metrics_table(rows))
 
 

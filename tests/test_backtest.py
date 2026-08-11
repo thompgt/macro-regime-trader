@@ -9,7 +9,11 @@ from macro_regime_trader.backtest.analytics import (
     total_return,
     win_rate,
 )
-from macro_regime_trader.backtest.benchmarks import buy_and_hold_equity, dma_crossover_equity
+from macro_regime_trader.backtest.benchmarks import (
+    buy_and_hold_equity,
+    dma_crossover_equity,
+    evaluate_benchmarks,
+)
 from macro_regime_trader.backtest.engine import (
     BacktestResult,
     chain_walk_forward_equity,
@@ -155,6 +159,42 @@ def test_dma_crossover_equity_is_full_length_and_positive(settings):
     equity = dma_crossover_equity(ohlcv, settings)
     assert len(equity) == len(ohlcv)
     assert (equity > 0).all()
+
+
+def test_evaluate_benchmarks_warms_the_dma_on_pre_evaluation_history(settings):
+    """The DMA benchmark must not be stuck in cash through the strategy's warmup.
+
+    Computing it on the evaluation slice alone leaves its rolling mean NaN --
+    and therefore the position flat -- for `benchmark_dma_window` bars of the
+    *reported* window, which hands the strategy a free head start. Warming it on
+    the full frame means it is already invested on the first evaluated bar of a
+    rising market.
+    """
+    ohlcv = _synthetic_ohlcv(600, seed=11, drift=0.0015)
+    evaluation_index = ohlcv.index[400:]
+    warmed = Settings(**{**settings.model_dump(), "benchmark_dma_window": 200})
+
+    handicapped = dma_crossover_equity(ohlcv.loc[evaluation_index], warmed)
+    fair = evaluate_benchmarks(ohlcv, evaluation_index, warmed)["dma_crossover"]
+
+    assert fair.index.equals(evaluation_index)
+    assert fair.iloc[0] == pytest.approx(warmed.starting_balance)
+    # Handicapped version cannot move for its first 200 bars (flat, no yield in
+    # this benchmark); the warmed one is invested from bar one.
+    assert handicapped.iloc[:200].nunique() == 1
+    assert fair.iloc[:200].nunique() > 1
+
+
+def test_evaluate_benchmarks_rebases_every_curve_to_starting_balance(settings):
+    ohlcv = _synthetic_ohlcv(300, seed=12)
+    evaluation_index = ohlcv.index[150:]
+    curves = evaluate_benchmarks(ohlcv, evaluation_index, settings)
+
+    assert set(curves) == {"buy_and_hold", "dma_crossover"}
+    for name, curve in curves.items():
+        assert curve.name == name
+        assert curve.index.equals(evaluation_index)
+        assert curve.iloc[0] == pytest.approx(settings.starting_balance)
 
 
 def test_execution_is_lagged_one_bar(settings):

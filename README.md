@@ -88,15 +88,15 @@ Example `mrt backtest` output:
 
 ```
 Fetching SPY 1d bars from 2013-07-30 (warmup) / 2015-01-01 (evaluated) to latest...
-Loaded 3266 bars (360 used as warmup).
+Loaded 3277 bars (360 used as warmup).
 
 Mean exposure: 1.18x
 
 model               total_return    sharpe_ratio    max_drawdown        win_rate
 --------------------------------------------------------------------------------
-strategy                  3.4576          0.8655         -0.2353          0.5886
-buy_and_hold              3.3546          0.8129         -0.3372          0.5473
-dma_crossover             1.6790          0.8026         -0.2406          0.4365
+strategy                  3.7438          0.8939         -0.2353          0.5888
+buy_and_hold              3.5556          0.8326         -0.3372          0.5477
+dma_crossover             1.7231          0.7889         -0.2406          0.4643
 ```
 
 ## How it works
@@ -167,7 +167,7 @@ slippage, starting balance, walk-forward window sizes, ...) is centralized in
 
 The charts and tables below are real output from a single run of
 `python scripts/generate_readme_charts.py` against SPY daily OHLCV pulled
-through `yfinance` (evaluated 2015-01-02 → 2026-07-24, 2,906 bars, 91 trades,
+through `yfinance` (evaluated 2015-01-02 → 2026-08-10, 2,917 bars, 91 trades,
 mean exposure 1.18x). Numbers shift slightly run-to-run as new bars arrive —
 this is one concrete snapshot, not a cherry-picked or fabricated result.
 
@@ -179,9 +179,18 @@ slippage and financing:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy | 3.4576 | 0.8655 | -0.2353 | 0.5886 |
-| buy_and_hold | 3.3546 | 0.8129 | -0.3372 | 0.5473 |
-| dma_crossover | 1.6790 | 0.8026 | -0.2406 | 0.4365 |
+| strategy | 3.7438 | 0.8939 | -0.2353 | 0.5888 |
+| buy_and_hold | 3.5556 | 0.8326 | -0.3372 | 0.5477 |
+| dma_crossover | 1.7231 | 0.7889 | -0.2406 | 0.4643 |
+
+All three models are warmed on the same pre-evaluation history and rebased to the
+same $100,000 at the first reported bar. That parity is deliberate and was not
+always true: an earlier version fed the benchmarks only the evaluation slice, so
+the 200-DMA benchmark's rolling mean was undefined — and its position therefore
+flat — for the first ~200 reported bars, while the strategy was handed 520
+calendar days of warmup by design. Correcting it moved the DMA benchmark from
+1.68 to 1.72 total return on this sample (2015 was flat, so sitting in cash cost
+it little); the DMA's shortfall against buy-and-hold is real, not an artifact.
 
 The strategy beats buy-and-hold on all three axes that matter here: more total
 return, a better Sharpe, and a drawdown roughly 10 percentage points shallower.
@@ -215,7 +224,7 @@ version of the claim above:
 |---|---|---|---|---|
 | strategy_walk_forward | 4.0768 | 0.8808 | -0.2439 | 0.5803 |
 | buy_and_hold | 3.9411 | 0.8467 | -0.3372 | 0.5512 |
-| dma_crossover | 1.6811 | 0.7693 | -0.2406 | 0.4338 |
+| dma_crossover | 1.8339 | 0.7898 | -0.2406 | 0.4671 |
 
 ### Where this does *not* work
 

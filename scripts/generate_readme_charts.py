@@ -31,7 +31,7 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import FuncFormatter
 
 from macro_regime_trader.backtest.analytics import compute_metrics
-from macro_regime_trader.backtest.benchmarks import buy_and_hold_equity, dma_crossover_equity
+from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
 from macro_regime_trader.backtest.engine import (
     chain_walk_forward_equity,
     rebase,
@@ -463,12 +463,10 @@ def main() -> None:
     index = result.equity_curve.index
     evaluated = ohlcv.loc[index]
 
+    # Benchmarks run over the full warmup+evaluation frame and are sliced
+    # afterwards, matching how the strategy is warmed up.
     curves = pd.DataFrame(
-        {
-            "strategy": result.equity_curve,
-            "buy_and_hold": buy_and_hold_equity(evaluated, settings),
-            "dma_crossover": dma_crossover_equity(evaluated, settings),
-        }
+        {"strategy": result.equity_curve, **evaluate_benchmarks(ohlcv, index, settings)}
     )
 
     rows = {name: compute_metrics(curves[name].dropna()) for name in curves.columns}
@@ -498,18 +496,16 @@ def main() -> None:
     # earlier than the reported evaluation window, so run the full-sample
     # simulation over everything and slice it to the walk-forward index.
     full_sample_all = run_backtest(ohlcv, settings).equity_curve
+    wf_benchmarks = evaluate_benchmarks(ohlcv, wf_index, settings)
     chart_walkforward(
         rebase(full_sample_all.loc[wf_index], settings.starting_balance),
         walk_forward,
-        rebase(buy_and_hold_equity(ohlcv.loc[wf_index], settings), settings.starting_balance),
+        wf_benchmarks["buy_and_hold"],
         IMAGES_DIR / "walkforward_vs_fullsample.png",
     )
 
-    wf_rows = {
-        "strategy_walk_forward": compute_metrics(walk_forward),
-        "buy_and_hold": compute_metrics(buy_and_hold_equity(ohlcv.loc[wf_index], settings)),
-        "dma_crossover": compute_metrics(dma_crossover_equity(ohlcv.loc[wf_index], settings)),
-    }
+    wf_rows = {"strategy_walk_forward": compute_metrics(walk_forward)}
+    wf_rows.update({name: compute_metrics(curve) for name, curve in wf_benchmarks.items()})
 
     print(f"\nEvaluated {len(index)} bars: {meta['start']} -> {meta['end']}")
     print(f"Mean exposure: {result.exposure.mean():.2f}x")

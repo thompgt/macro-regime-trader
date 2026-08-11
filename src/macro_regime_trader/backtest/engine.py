@@ -9,11 +9,24 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from macro_regime_trader.backtest.analytics import rebase
 from macro_regime_trader.config import Settings, get_settings
 from macro_regime_trader.core.macro_engine import MacroRegimeEngine
 from macro_regime_trader.core.risk_manager import RiskManager
 from macro_regime_trader.core.strategies import StrategyManager
 from macro_regime_trader.simulation.mock_broker import MockBroker
+
+# ``rebase`` moved to analytics (benchmarks need it too); re-exported here
+# because callers have long imported it from the engine.
+__all__ = [
+    "BacktestResult",
+    "chain_walk_forward_equity",
+    "rebase",
+    "run_backtest",
+    "run_backtest_from",
+    "run_walk_forward_backtest",
+    "walk_forward_windows",
+]
 
 
 @dataclass
@@ -92,13 +105,6 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
         ledger=broker.ledger,
         exposure=pd.Series(exposures, index=ohlcv.index, name="exposure"),
     )
-
-
-def rebase(equity: pd.Series, starting_balance: float) -> pd.Series:
-    """Rescale an equity curve so it starts at ``starting_balance``."""
-    if equity.empty or equity.iloc[0] == 0:
-        return equity
-    return equity / equity.iloc[0] * starting_balance
 
 
 def run_backtest_from(
