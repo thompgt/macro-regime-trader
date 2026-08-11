@@ -197,7 +197,9 @@ it little); the DMA's shortfall against buy-and-hold is real, not an artifact.
 
 Read that carefully: **the strategy does not beat buy-and-hold on return, and
 its Sharpe advantage is 0.004.** It returns 3.08 against buy-and-hold's 3.56,
-with a Sharpe of 0.723 against 0.719. The one durable difference is a drawdown
+with a Sharpe of 0.723 against 0.719 — a gap the
+[bootstrap below](#how-much-of-this-is-noise) puts at about 1% of its own
+confidence interval, i.e. nothing. The one durable difference is a drawdown
 about 10 percentage points shallower (-24% vs -34%).
 
 An earlier version of this README claimed a clear edge (3.46 vs 3.35 return,
@@ -253,6 +255,35 @@ Out of sample the strategy loses to buy-and-hold on **both** return (3.08 vs
 3.94) and Sharpe (0.685 vs 0.731). Only the drawdown advantage survives. Take
 that at face value: on this asset over this history, what this engine reliably
 buys you is a shallower drawdown, paid for in return.
+
+### How much of this is noise?
+
+All of it, on the evidence available. `mrt backtest` prints a circular block
+bootstrap (2,000 resamples, blocks of ~14 bars so volatility clustering
+survives) beside every headline number, and a **paired** Sharpe test — the same
+resampled blocks are drawn from the strategy and the benchmark, so what is
+bootstrapped is the *spread* between two correlated models rather than two
+independent noisy levels. Full sample:
+
+| model | total_return (95% CI) | sharpe_ratio (95% CI) |
+|---|---|---|
+| strategy | 3.0835 [0.4345, 10.0323] | 0.7233 [0.1506, 1.2935] |
+| buy_and_hold | 3.5556 [0.5379, 11.5962] | 0.7190 [0.1865, 1.2967] |
+| dma_crossover | 1.8340 [0.3490, 4.9094] | 0.6496 [0.1096, 1.2121] |
+
+| comparison | Sharpe difference (95% CI) | p |
+|---|---|---|
+| strategy − buy_and_hold, full sample | +0.0043 [−0.4633, +0.4530] | 0.98 |
+| strategy − buy_and_hold, walk-forward | −0.0463 [−0.4917, +0.4102] | 0.86 |
+
+The Sharpe difference is about 1% of its own confidence interval. Eleven years
+of daily bars is simply not enough data to resolve a gap this size: the
+standard error of an annualized Sharpe on ~2,900 bars is roughly ±0.35, so
+nothing smaller than about half a Sharpe point could be distinguished here no
+matter how the strategy were built. **The correct reading of this project's
+headline is that the regime overlay is indistinguishable from buy-and-hold on
+risk-adjusted return, with a materially shallower drawdown.** The drawdown
+difference is the one claim the data supports.
 
 ### Where this does *not* work
 
