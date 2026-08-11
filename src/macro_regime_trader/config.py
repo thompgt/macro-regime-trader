@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     # Financing: annualized rate charged on borrowed cash when exposure > 1x,
     # and credited on idle cash. Keeps leverage from being free.
     margin_interest_rate: float = 0.05
+    # Annualized short rate. Deliberately one number with three jobs, because
+    # using different values for them is how idle-cash carry gets booked as
+    # alpha: it is credited on idle cash in the broker, credited on idle cash in
+    # the benchmarks, and subtracted as the risk-free rate in Sharpe.
     cash_yield_rate: float = 0.02
     trading_days_per_year: int = 252
 

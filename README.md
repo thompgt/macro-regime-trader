@@ -94,9 +94,9 @@ Mean exposure: 1.18x
 
 model               total_return    sharpe_ratio    max_drawdown        win_rate
 --------------------------------------------------------------------------------
-strategy                  3.0835          0.8501         -0.2408          0.6032
-buy_and_hold              3.5556          0.8326         -0.3372          0.5477
-dma_crossover             1.7231          0.7889         -0.2406          0.4643
+strategy                  3.0835          0.7233         -0.2408          0.6032
+buy_and_hold              3.5556          0.7190         -0.3372          0.5477
+dma_crossover             1.8340          0.6496         -0.2276          0.6159
 ```
 
 ## How it works
@@ -143,7 +143,9 @@ YFinanceProvider  →  MacroRegimeEngine  →  StrategyManager  →  RiskManager
 4. **`MockBroker`** (`simulation/mock_broker.py`) — a stateful, long-only
    paper broker: $100,000 starting balance, 0.04% slippage per trade, interest
    charged on borrowed cash and yield credited on idle cash (so leverage is
-   never free), full ledger + equity curve. It also owns the **no-trade band**:
+   never free — and the same short rate is credited to the benchmarks' idle cash
+   and subtracted in every Sharpe, so nobody books risk-free carry as alpha),
+   full ledger + equity curve. It also owns the **no-trade band**:
    holding a constant exposure *fraction* would otherwise force a trade every
    bar as price drifts, bleeding slippage for no change in stance.
 
@@ -180,9 +182,9 @@ slippage and financing:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy | 3.0835 | 0.8501 | -0.2408 | 0.6032 |
-| buy_and_hold | 3.5556 | 0.8326 | -0.3372 | 0.5477 |
-| dma_crossover | 1.7231 | 0.7889 | -0.2406 | 0.4643 |
+| strategy | 3.0835 | 0.7233 | -0.2408 | 0.6032 |
+| buy_and_hold | 3.5556 | 0.7190 | -0.3372 | 0.5477 |
+| dma_crossover | 1.8340 | 0.6496 | -0.2276 | 0.6159 |
 
 All three models are warmed on the same pre-evaluation history and rebased to the
 same $100,000 at the first reported bar. That parity is deliberate and was not
@@ -193,22 +195,28 @@ calendar days of warmup by design. Correcting it moved the DMA benchmark from
 1.68 to 1.72 total return on this sample (2015 was flat, so sitting in cash cost
 it little); the DMA's shortfall against buy-and-hold is real, not an artifact.
 
-Read that carefully: **the strategy does not beat buy-and-hold on return.** It
-returns 3.08 against buy-and-hold's 3.56. What it does deliver is a drawdown
-about 10 percentage points shallower (-24% vs -34%) and a marginally higher
-Sharpe (0.850 vs 0.833) — and, as the [uncertainty](#how-much-of-this-is-noise)
-section below shows, that Sharpe gap is well inside the noise band and should
-not be read as an edge.
+Read that carefully: **the strategy does not beat buy-and-hold on return, and
+its Sharpe advantage is 0.004.** It returns 3.08 against buy-and-hold's 3.56,
+with a Sharpe of 0.723 against 0.719. The one durable difference is a drawdown
+about 10 percentage points shallower (-24% vs -34%).
 
-An earlier version of this README claimed a return edge (3.46 vs 3.35). That
-claim did not survive fixing the circuit breaker, which had been dead code: the
-engine reset the breaker's session baseline to the same equity value it then
-compared against, so measured session drawdown was identically zero and the
-breaker never fired once in 13 years of SPY — not even in March 2020. With it
-live it trips 13 times, stands the book down for 10 bars each time, and those
-stand-downs land disproportionately at the bottom of selloffs, right before the
-rebound. That costs ~0.66 of total return. The risk control is real, it is
-doing what it was specified to do, and it is *expensive*. Both facts are true.
+An earlier version of this README claimed a clear edge (3.46 vs 3.35 return,
+0.87 vs 0.81 Sharpe). Neither claim survived two corrections:
+
+- **The circuit breaker was dead code.** The engine reset the breaker's session
+  baseline to the same equity value it then compared against, so measured
+  session drawdown was identically zero and the breaker never fired once in 13
+  years of SPY — not even in March 2020. With it live it trips 13 times, stands
+  the book down for 10 bars each time, and those stand-downs land
+  disproportionately at the bottom of selloffs, right before the rebound. That
+  costs ~0.66 of total return. The risk control is real, it does what it was
+  specified to do, and it is *expensive*. All three are true at once.
+- **Sharpe used a zero risk-free rate while the strategy was credited 2%/yr on
+  idle cash.** That books risk-free carry as alpha — and doubly so, since the
+  benchmarks got no such credit. Now one short rate (`cash_yield_rate`) is
+  credited to idle cash in *every* model and subtracted in *every* Sharpe.
+  Strategy Sharpe 0.850 → 0.723, buy-and-hold 0.833 → 0.719: most of the
+  apparent risk-adjusted edge was the accounting asymmetry, not the signal.
 
 The mechanism is worth being precise about. The *edge* such as it is comes from
 the regime gate's risk-adjusted return — unlevered it earns a better Sharpe than
@@ -237,12 +245,12 @@ more meaningful version of the claim above:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy_walk_forward | 3.0764 | 0.8114 | -0.2439 | 0.5933 |
-| buy_and_hold | 3.9411 | 0.8467 | -0.3372 | 0.5512 |
-| dma_crossover | 1.8339 | 0.7898 | -0.2406 | 0.4671 |
+| strategy_walk_forward | 3.0764 | 0.6850 | -0.2439 | 0.5933 |
+| buy_and_hold | 3.9411 | 0.7313 | -0.3372 | 0.5512 |
+| dma_crossover | 1.9551 | 0.6489 | -0.2276 | 0.6185 |
 
 Out of sample the strategy loses to buy-and-hold on **both** return (3.08 vs
-3.94) and Sharpe (0.811 vs 0.847). Only the drawdown advantage survives. Take
+3.94) and Sharpe (0.685 vs 0.731). Only the drawdown advantage survives. Take
 that at face value: on this asset over this history, what this engine reliably
 buys you is a shallower drawdown, paid for in return.
 
@@ -343,7 +351,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 63 tests, no network required
+pytest -q               # 66 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

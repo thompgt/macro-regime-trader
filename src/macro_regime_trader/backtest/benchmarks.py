@@ -20,16 +20,29 @@ def dma_crossover_equity(ohlcv: pd.DataFrame, settings: Settings | None = None) 
 
     Uses the prior bar's DMA/position (``.shift(1)``) to decide today's exposure,
     avoiding lookahead bias.
+
+    Idle cash earns ``cash_yield_rate``, exactly as it does inside the strategy's
+    own broker. Without this the benchmark is penalized for standing in cash
+    while the strategy is paid for it, which shows up as alpha that is really
+    just an accounting asymmetry -- and this benchmark stands in cash for a
+    large fraction of a typical run.
     """
     settings = settings or get_settings()
     close = ohlcv["close"]
     dma = close.rolling(settings.benchmark_dma_window).mean()
     invested = (close.shift(1) > dma.shift(1)).fillna(False)
+    daily_yield = (
+        settings.cash_yield_rate / settings.trading_days_per_year
+        if settings.trading_days_per_year > 0
+        else 0.0
+    )
 
     cash = settings.starting_balance
     position_qty = 0.0
     equity = []
     for price, is_invested in zip(close, invested, strict=True):
+        if cash > 0.0:
+            cash *= 1.0 + daily_yield
         target_value = (cash + position_qty * price) * (1.0 if is_invested else 0.0)
         current_value = position_qty * price
         delta_value = target_value - current_value

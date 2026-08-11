@@ -146,6 +146,43 @@ def test_analytics_handle_degenerate_curves():
     assert win_rate(empty) == 0.0
 
 
+def test_sharpe_subtracts_the_risk_free_rate():
+    """Sharpe must be computed on *excess* returns, matching the textbook formula."""
+    periods = 252
+    rf = 0.02
+    rng = np.random.default_rng(31)
+    returns = pd.Series(rng.normal(0.0004, 0.01, 1500))
+    # Leading 100k so pct_change() reproduces exactly `returns`, none dropped.
+    equity = pd.Series(
+        np.concatenate([[100_000.0], 100_000.0 * np.cumprod(1.0 + returns.to_numpy())])
+    )
+
+    expected = float((returns.mean() - rf / periods) / returns.std(ddof=1) * np.sqrt(periods))
+    assert sharpe_ratio(equity, periods, risk_free_rate=rf) == pytest.approx(expected, rel=1e-6)
+    # Crediting cash yield inside the equity curve and then not charging rf back
+    # is exactly how idle-cash carry gets reported as alpha.
+    assert sharpe_ratio(equity, periods, risk_free_rate=rf) < sharpe_ratio(equity, periods)
+
+
+def test_compute_metrics_uses_the_settings_risk_free_rate(settings):
+    rng = np.random.default_rng(32)
+    equity = pd.Series(100_000.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.01, 1500)))
+
+    assert compute_metrics(equity, settings)["sharpe_ratio"] == pytest.approx(
+        sharpe_ratio(equity, settings.trading_days_per_year, settings.cash_yield_rate)
+    )
+
+
+def test_dma_benchmark_earns_yield_on_idle_cash(settings):
+    """Flat periods must be paid the same short rate the strategy's cash is paid."""
+    # A steadily falling market keeps the DMA benchmark flat and in cash.
+    ohlcv = _synthetic_ohlcv(400, seed=21, drift=-0.002)
+    equity = dma_crossover_equity(ohlcv, settings)
+
+    no_yield = Settings(**{**settings.model_dump(), "cash_yield_rate": 0.0})
+    assert equity.iloc[-1] > dma_crossover_equity(ohlcv, no_yield).iloc[-1]
+
+
 def test_buy_and_hold_equity_matches_price_return(settings):
     ohlcv = _synthetic_ohlcv(50, seed=3)
     equity = buy_and_hold_equity(ohlcv, settings)
@@ -179,10 +216,14 @@ def test_evaluate_benchmarks_warms_the_dma_on_pre_evaluation_history(settings):
 
     assert fair.index.equals(evaluation_index)
     assert fair.iloc[0] == pytest.approx(warmed.starting_balance)
-    # Handicapped version cannot move for its first 200 bars (flat, no yield in
-    # this benchmark); the warmed one is invested from bar one.
-    assert handicapped.iloc[:200].nunique() == 1
-    assert fair.iloc[:200].nunique() > 1
+    # The handicapped version is stuck in cash for its first 200 bars, so it can
+    # only earn the cash yield; the warmed one is invested from bar one and
+    # therefore tracks a rising market instead.
+    handicapped_growth = handicapped.iloc[199] / handicapped.iloc[0] - 1.0
+    fair_growth = fair.iloc[199] / fair.iloc[0] - 1.0
+    cash_only_growth = (1 + warmed.cash_yield_rate / warmed.trading_days_per_year) ** 199 - 1
+    assert handicapped_growth == pytest.approx(cash_only_growth, rel=1e-6)
+    assert fair_growth > 5 * handicapped_growth
 
 
 def test_evaluate_benchmarks_rebases_every_curve_to_starting_balance(settings):
