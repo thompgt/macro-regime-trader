@@ -143,3 +143,80 @@ def test_default_constructor_uses_get_settings() -> None:
     ohlcv = _uptrend_rising_volume()
     regime = engine.classify_latest(ohlcv)
     assert isinstance(regime, Regime)
+
+
+# -- Lookahead invariance -------------------------------------------------
+#
+# The one-bar-lag test in test_backtest.py only checks that execution is
+# delayed. It cannot catch a *feature* that peeks: a centered rolling window, a
+# `.shift(-1)`, a bfill, a full-sample normalization. Truncation invariance
+# catches all of them at once, and automatically catches any future one:
+#
+#     classify(ohlcv[:k]) must equal classify(ohlcv)[:k], for every k
+#
+# because if any value at bar t depends on data after t, feeding the engine a
+# frame that ends at k < t' changes what it produces at bars it has already
+# seen. This is a property, not an example, so it does not have to be updated
+# when a new feature is added.
+
+
+def _noisy_ohlcv(n: int = 600, seed: int = 7) -> pd.DataFrame:
+    """A path with trend changes, vol clustering and volume spikes.
+
+    Deliberately not a smooth ramp: a monotone series can satisfy truncation
+    invariance for the wrong reason (every regime label is the same), so the
+    test would pass against a genuinely non-causal engine.
+    """
+    rng = np.random.default_rng(seed)
+    vol = 0.008 * (1.0 + np.sin(np.linspace(0, 6 * np.pi, n)) ** 2)
+    drift = 0.0015 * np.sin(np.linspace(0, 3 * np.pi, n))
+    close = 100.0 * np.cumprod(1.0 + rng.normal(drift, vol))
+    volume = rng.lognormal(mean=14.0, sigma=0.4, size=n)
+    return _make_ohlcv(close, volume)
+
+
+def test_classification_is_invariant_to_truncation(engine: MacroRegimeEngine) -> None:
+    """Bars already classified must not change when future bars are withheld."""
+    ohlcv = _noisy_ohlcv()
+    full = engine.classify(ohlcv)
+    rng = np.random.default_rng(0)
+
+    for k in rng.integers(80, len(ohlcv) + 1, size=25):
+        truncated = engine.classify(ohlcv.iloc[:k])
+        pd.testing.assert_series_equal(truncated, full.iloc[:k], check_names=False)
+
+
+def test_features_are_invariant_to_truncation(engine: MacroRegimeEngine) -> None:
+    """Same property one level down, so a failure points at the guilty column."""
+    ohlcv = _noisy_ohlcv()
+    full = engine.features(ohlcv)
+    rng = np.random.default_rng(1)
+
+    for k in rng.integers(80, len(ohlcv) + 1, size=15):
+        truncated = engine.features(ohlcv.iloc[:k])
+        pd.testing.assert_frame_equal(truncated, full.iloc[:k])
+
+
+def test_truncation_invariance_would_catch_a_peeking_feature(
+    engine: MacroRegimeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The property must actually fail against a non-causal feature.
+
+    A test that only ever passes proves nothing, so this injects the classic
+    bug -- a trend MA that looks one bar into the future -- and asserts the
+    property catches it.
+    """
+    ohlcv = _noisy_ohlcv()
+    original_features = MacroRegimeEngine.features
+
+    def peeking_features(self, frame: pd.DataFrame) -> pd.DataFrame:
+        features = original_features(self, frame)
+        features["trend_gap"] = features["trend_gap"].shift(-1)
+        return features
+
+    monkeypatch.setattr(MacroRegimeEngine, "features", peeking_features)
+
+    full = engine.classify(ohlcv)
+    truncated = engine.classify(ohlcv.iloc[:300])
+    with pytest.raises(AssertionError):
+        pd.testing.assert_series_equal(truncated, full.iloc[:300], check_names=False)

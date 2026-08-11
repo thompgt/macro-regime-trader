@@ -25,9 +25,16 @@ Precedence of checks, evaluated in this order on every call:
    ``circuit_breaker_drawdown_pct`` starts a new halt.
 6. Otherwise the signal is approved unchanged.
 
-Callers driving a multi-session backtest must call :meth:`reset_session` when
-the calendar session rolls over; otherwise the breaker's baseline only ever
-moves on halt expiry and it measures drawdown from the start of the run.
+Callers define what a "session" is by choosing when to call
+:meth:`reset_session`, and they must pass the equity *carried into* the
+session, not the equity they are about to validate against. Resetting to the
+same number :meth:`validate` compares against makes the measured session
+drawdown identically zero and silently disables the breaker. On a daily-bar
+backtest a bar is a session, so the correct baseline is the previous bar's
+close equity -- which is what :func:`macro_regime_trader.backtest.engine.run_backtest`
+passes. Never calling :meth:`reset_session` at all is also wrong in the other
+direction: the baseline then only moves on halt expiry and the breaker measures
+drawdown from the start of the run.
 """
 
 from __future__ import annotations
@@ -47,9 +54,19 @@ class RiskManager:
     settings:
         Configuration object. Defaults to ``get_settings()``.
     base_dir:
-        Directory the lock file is read from / written to. Defaults to the
-        current working directory. Pass ``tmp_path`` in tests to keep stray
-        ``TRADING_LOCKED.json`` files out of the repo.
+        Directory the lock file is read from / written to. Defaults to
+        ``settings.data_cache_dir`` -- *not* the current working directory,
+        which meant a deep-drawdown backtest dropped a ``TRADING_LOCKED.json``
+        into whatever directory the user happened to run from, typically the
+        repo root, where nothing in the backtest path ever read it again.
+    persist_lock:
+        Whether tripping the kill switch writes the lock file at all. The lock
+        exists so a *live* process cannot be restarted back into a blown
+        account. A simulation has no such continuity: its RiskManager is created
+        and discarded within one function call, so the file is pure litter and,
+        worse, a stale one can silently lock an unrelated later run. Backtests
+        pass ``False``; the in-memory lock still takes effect for the rest of
+        the run either way.
     check_existing_lock:
         If True, the constructor checks ``base_dir / settings.lock_file_path``
         for a pre-existing lock file and, if found, starts the manager in a
@@ -62,10 +79,14 @@ class RiskManager:
         settings: Settings | None = None,
         base_dir: str | Path | None = None,
         check_existing_lock: bool = False,
+        persist_lock: bool = True,
     ) -> None:
         self.settings = settings or get_settings()
-        self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
+        self.base_dir = (
+            Path(base_dir) if base_dir is not None else Path(self.settings.data_cache_dir)
+        )
         self.lock_file_path = self.base_dir / self.settings.lock_file_path
+        self.persist_lock = persist_lock
 
         self._locked: bool = False
         self._peak_equity: float | None = None
@@ -78,10 +99,14 @@ class RiskManager:
     def reset_session(self, current_equity: float) -> None:
         """Reset the session-start equity baseline used by the circuit breaker.
 
-        Call this at the start of each new trading session/day in a
-        multi-day backtest. Does NOT clear the kill-switch lock or the
-        running peak-equity high-water mark -- those persist for the life of
-        the RiskManager (and the kill switch is meant to be permanent).
+        Call this at the start of each new trading session in a multi-session
+        backtest, passing the equity carried *into* the session (on daily bars,
+        the previous bar's close equity). Passing the equity that the following
+        :meth:`validate` call will be given makes the breaker unable to fire.
+
+        Does NOT clear the kill-switch lock or the running peak-equity
+        high-water mark -- those persist for the life of the RiskManager (and
+        the kill switch is meant to be permanent).
         """
         self._session_start_equity = current_equity
 
@@ -158,6 +183,8 @@ class RiskManager:
 
     def _trip_kill_switch(self, drawdown_pct: float, current_equity: float) -> None:
         self._locked = True
+        if not self.persist_lock:
+            return
         payload = {
             "reason": "kill_switch_triggered",
             "peak_equity": self._peak_equity,

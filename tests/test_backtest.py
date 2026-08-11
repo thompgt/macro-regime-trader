@@ -9,7 +9,11 @@ from macro_regime_trader.backtest.analytics import (
     total_return,
     win_rate,
 )
-from macro_regime_trader.backtest.benchmarks import buy_and_hold_equity, dma_crossover_equity
+from macro_regime_trader.backtest.benchmarks import (
+    buy_and_hold_equity,
+    dma_crossover_equity,
+    evaluate_benchmarks,
+)
 from macro_regime_trader.backtest.engine import (
     BacktestResult,
     chain_walk_forward_equity,
@@ -43,6 +47,30 @@ def settings() -> Settings:
     )
 
 
+@pytest.fixture
+def wf_settings() -> Settings:
+    """Walk-forward settings whose lookbacks are scaled down *consistently*.
+
+    `settings` shrinks only the EMA/Donchian/ATR windows, which leaves
+    train_window=60 far below the 200-bar trend MA and the 20+252-bar volatility
+    rank. run_walk_forward_backtest now rejects that outright, because such a
+    window runs a materially different engine than the full-sample comparison.
+    """
+    return Settings(
+        train_window=60,
+        test_window=30,
+        ema_fast=5,
+        ema_slow=10,
+        donchian_window=10,
+        atr_window=5,
+        trend_window=30,
+        reclaim_window=5,
+        volume_zscore_window=10,
+        realized_vol_window=5,
+        realized_vol_lookback=40,
+    )
+
+
 def test_run_backtest_produces_full_length_equity_curve(settings):
     ohlcv = _synthetic_ohlcv(120, seed=1)
     result = run_backtest(ohlcv, settings)
@@ -62,13 +90,36 @@ def test_walk_forward_windows_are_contiguous_and_non_overlapping():
         assert train_slice.stop == test_slice.start
 
 
-def test_run_walk_forward_backtest_covers_oos_segments_only(settings):
+def test_run_walk_forward_backtest_covers_oos_segments_only(wf_settings):
     ohlcv = _synthetic_ohlcv(200, seed=2)
-    results = run_walk_forward_backtest(ohlcv, settings)
+    results = run_walk_forward_backtest(ohlcv, wf_settings)
     assert len(results) > 0
     total_oos_bars = sum(len(r.equity_curve) for r in results)
     assert total_oos_bars <= len(ohlcv)
-    assert all(len(r.equity_curve) == settings.test_window for r in results)
+    assert all(len(r.equity_curve) == wf_settings.test_window for r in results)
+
+
+def test_walk_forward_rejects_a_train_window_shorter_than_the_lookbacks(settings):
+    """An "OOS" window that cannot warm the engine is a different strategy.
+
+    settings.train_window is 60 against a 200-bar trend MA and a 20+252-bar
+    volatility rank. The engine's relaxed min_periods would happily produce
+    labels anyway -- from a shorter MA and a truncated vol distribution -- and
+    the resulting numbers would be compared against a full-sample run that used
+    neither. Fail loudly instead.
+    """
+    assert settings.train_window < settings.required_warmup_bars
+    with pytest.raises(ValueError, match="shorter than the engine's own"):
+        run_walk_forward_backtest(_synthetic_ohlcv(400, seed=2), settings)
+
+
+def test_required_warmup_bars_is_bound_by_the_volatility_rank():
+    settings = Settings()
+    assert settings.required_warmup_bars == (
+        settings.realized_vol_window + settings.realized_vol_lookback
+    )
+    # The shipped default must clear its own bar.
+    assert settings.train_window >= settings.required_warmup_bars
 
 
 def test_chain_walk_forward_equity_compounds_across_windows():
@@ -104,13 +155,13 @@ def test_chain_walk_forward_equity_handles_empty_input():
     assert chain_walk_forward_equity([], starting_balance=100.0).empty
 
 
-def test_walk_forward_chaining_avoids_seam_discontinuities(settings):
+def test_walk_forward_chaining_avoids_seam_discontinuities(wf_settings):
     """The chained curve must not contain artificial jumps at window seams."""
     ohlcv = _synthetic_ohlcv(400, seed=11)
-    results = run_walk_forward_backtest(ohlcv, settings)
+    results = run_walk_forward_backtest(ohlcv, wf_settings)
     assert len(results) > 2
 
-    chained = chain_walk_forward_equity(results, settings.starting_balance)
+    chained = chain_walk_forward_equity(results, wf_settings.starting_balance)
     naive = pd.concat([r.equity_curve for r in results]).sort_index()
     naive = naive[~naive.index.duplicated(keep="first")]
 
@@ -142,6 +193,43 @@ def test_analytics_handle_degenerate_curves():
     assert win_rate(empty) == 0.0
 
 
+def test_sharpe_subtracts_the_risk_free_rate():
+    """Sharpe must be computed on *excess* returns, matching the textbook formula."""
+    periods = 252
+    rf = 0.02
+    rng = np.random.default_rng(31)
+    returns = pd.Series(rng.normal(0.0004, 0.01, 1500))
+    # Leading 100k so pct_change() reproduces exactly `returns`, none dropped.
+    equity = pd.Series(
+        np.concatenate([[100_000.0], 100_000.0 * np.cumprod(1.0 + returns.to_numpy())])
+    )
+
+    expected = float((returns.mean() - rf / periods) / returns.std(ddof=1) * np.sqrt(periods))
+    assert sharpe_ratio(equity, periods, risk_free_rate=rf) == pytest.approx(expected, rel=1e-6)
+    # Crediting cash yield inside the equity curve and then not charging rf back
+    # is exactly how idle-cash carry gets reported as alpha.
+    assert sharpe_ratio(equity, periods, risk_free_rate=rf) < sharpe_ratio(equity, periods)
+
+
+def test_compute_metrics_uses_the_settings_risk_free_rate(settings):
+    rng = np.random.default_rng(32)
+    equity = pd.Series(100_000.0 * np.cumprod(1.0 + rng.normal(0.0004, 0.01, 1500)))
+
+    assert compute_metrics(equity, settings)["sharpe_ratio"] == pytest.approx(
+        sharpe_ratio(equity, settings.trading_days_per_year, settings.cash_yield_rate)
+    )
+
+
+def test_dma_benchmark_earns_yield_on_idle_cash(settings):
+    """Flat periods must be paid the same short rate the strategy's cash is paid."""
+    # A steadily falling market keeps the DMA benchmark flat and in cash.
+    ohlcv = _synthetic_ohlcv(400, seed=21, drift=-0.002)
+    equity = dma_crossover_equity(ohlcv, settings)
+
+    no_yield = Settings(**{**settings.model_dump(), "cash_yield_rate": 0.0})
+    assert equity.iloc[-1] > dma_crossover_equity(ohlcv, no_yield).iloc[-1]
+
+
 def test_buy_and_hold_equity_matches_price_return(settings):
     ohlcv = _synthetic_ohlcv(50, seed=3)
     equity = buy_and_hold_equity(ohlcv, settings)
@@ -157,6 +245,46 @@ def test_dma_crossover_equity_is_full_length_and_positive(settings):
     assert (equity > 0).all()
 
 
+def test_evaluate_benchmarks_warms_the_dma_on_pre_evaluation_history(settings):
+    """The DMA benchmark must not be stuck in cash through the strategy's warmup.
+
+    Computing it on the evaluation slice alone leaves its rolling mean NaN --
+    and therefore the position flat -- for `benchmark_dma_window` bars of the
+    *reported* window, which hands the strategy a free head start. Warming it on
+    the full frame means it is already invested on the first evaluated bar of a
+    rising market.
+    """
+    ohlcv = _synthetic_ohlcv(600, seed=11, drift=0.0015)
+    evaluation_index = ohlcv.index[400:]
+    warmed = Settings(**{**settings.model_dump(), "benchmark_dma_window": 200})
+
+    handicapped = dma_crossover_equity(ohlcv.loc[evaluation_index], warmed)
+    fair = evaluate_benchmarks(ohlcv, evaluation_index, warmed)["dma_crossover"]
+
+    assert fair.index.equals(evaluation_index)
+    assert fair.iloc[0] == pytest.approx(warmed.starting_balance)
+    # The handicapped version is stuck in cash for its first 200 bars, so it can
+    # only earn the cash yield; the warmed one is invested from bar one and
+    # therefore tracks a rising market instead.
+    handicapped_growth = handicapped.iloc[199] / handicapped.iloc[0] - 1.0
+    fair_growth = fair.iloc[199] / fair.iloc[0] - 1.0
+    cash_only_growth = (1 + warmed.cash_yield_rate / warmed.trading_days_per_year) ** 199 - 1
+    assert handicapped_growth == pytest.approx(cash_only_growth, rel=1e-6)
+    assert fair_growth > 5 * handicapped_growth
+
+
+def test_evaluate_benchmarks_rebases_every_curve_to_starting_balance(settings):
+    ohlcv = _synthetic_ohlcv(300, seed=12)
+    evaluation_index = ohlcv.index[150:]
+    curves = evaluate_benchmarks(ohlcv, evaluation_index, settings)
+
+    assert set(curves) == {"buy_and_hold", "dma_crossover"}
+    for name, curve in curves.items():
+        assert curve.name == name
+        assert curve.index.equals(evaluation_index)
+        assert curve.iloc[0] == pytest.approx(settings.starting_balance)
+
+
 def test_execution_is_lagged_one_bar(settings):
     """The first bar must trade flat: its signal is not yet actionable."""
     ohlcv = _synthetic_ohlcv(120, seed=5)
@@ -170,6 +298,78 @@ def test_execution_is_lagged_one_bar(settings):
     assert result.equity_curve.iloc[0] == pytest.approx(
         settings.starting_balance + one_bar_of_yield
     )
+
+
+CRASH_BAR = 250
+
+
+def _one_bar_crash_ohlcv(crash_pct: float = 0.20) -> pd.DataFrame:
+    """A calm uptrend with a single catastrophic bar that fully recovers next bar.
+
+    Deliberately a V-spike rather than a permanent crash: a permanent 20% gap
+    down flips the regime classifier to ``structural_bear`` on its own, so the
+    resulting flat book would prove nothing about the circuit breaker. Here the
+    trend is intact on either side of the spike, so any stand-down on and after
+    the crash bar can only have come from the breaker.
+    """
+    ohlcv = _synthetic_ohlcv(320, seed=42, drift=0.0012)
+    close = ohlcv["close"].copy()
+    close.iloc[CRASH_BAR] *= 1.0 - crash_pct
+    return ohlcv.assign(close=close, high=close * 1.005, low=close * 0.995, open=close * 1.001)
+
+
+def test_circuit_breaker_halts_on_a_single_bar_crash(settings):
+    """A >4% one-bar equity loss must trip the breaker and stand the book down.
+
+    Regression test for a breaker that was dead code: the engine reset the
+    session baseline to the *same* equity value it then validated against, so
+    measured session drawdown was identically zero and even a 20% one-bar crash
+    produced no halt at all -- and neither did March 2020 on real SPY data.
+    """
+    settings = Settings(**{**settings.model_dump(), "use_atr_stop": False})
+    result = run_backtest(_one_bar_crash_ohlcv(), settings)
+
+    # Long into the crash, so the crash bar is a large one-bar equity loss.
+    assert result.exposure.iloc[CRASH_BAR - 1] > 0.5
+    one_bar_loss = 1.0 - (
+        result.equity_curve.iloc[CRASH_BAR] / result.equity_curve.iloc[CRASH_BAR - 1]
+    )
+    assert one_bar_loss > settings.circuit_breaker_drawdown_pct
+
+    # The crash bar itself is vetoed, and the halt runs for halt_steps more bars.
+    halted = result.exposure.iloc[CRASH_BAR : CRASH_BAR + settings.circuit_breaker_halt_steps]
+    assert (halted == 0.0).all()
+    # ...then the book comes back on, since the trend was never broken.
+    assert result.exposure.iloc[CRASH_BAR + settings.circuit_breaker_halt_steps + 2] > 0.0
+
+
+def test_circuit_breaker_does_not_fire_in_a_calm_market(settings):
+    """The breaker must stay out of the way of ordinary bars."""
+    result = run_backtest(_synthetic_ohlcv(320, seed=42, drift=0.0012), settings)
+    # No 4% one-bar loss in a 1%-vol synthetic path, so the book should stay on
+    # essentially throughout once the engine is warm.
+    assert (result.exposure.iloc[200:] > 0.0).mean() > 0.9
+
+
+def test_backtest_is_invariant_to_truncation(settings):
+    """The whole pipeline, not just the classifier, must be causal.
+
+    test_macro_engine.py proves the regime labels are truncation-invariant. This
+    extends the property through sizing, risk and execution: withholding future
+    bars must not change any equity, exposure or regime value the engine has
+    already produced. A non-causal feature anywhere downstream -- a stop sized
+    off a future ATR, a vol scalar normalized over the full sample -- shows up
+    here even though every individual bar still "looks" lagged.
+    """
+    ohlcv = _synthetic_ohlcv(500, seed=77)
+    full = run_backtest(ohlcv, settings)
+    rng = np.random.default_rng(5)
+
+    for k in rng.integers(100, len(ohlcv) + 1, size=12):
+        truncated = run_backtest(ohlcv.iloc[:k], settings)
+        pd.testing.assert_series_equal(truncated.equity_curve, full.equity_curve.iloc[:k])
+        pd.testing.assert_series_equal(truncated.exposure, full.exposure.iloc[:k])
+        pd.testing.assert_series_equal(truncated.regimes, full.regimes.iloc[:k])
 
 
 def test_run_backtest_from_rebases_and_restricts_window(settings):

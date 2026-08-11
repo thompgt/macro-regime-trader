@@ -88,15 +88,15 @@ Example `mrt backtest` output:
 
 ```
 Fetching SPY 1d bars from 2013-07-30 (warmup) / 2015-01-01 (evaluated) to latest...
-Loaded 3266 bars (360 used as warmup).
+Loaded 3277 bars (360 used as warmup).
 
-Mean exposure: 1.18x
+Mean exposure: 1.15x
 
 model               total_return    sharpe_ratio    max_drawdown        win_rate
 --------------------------------------------------------------------------------
-strategy                  3.4576          0.8655         -0.2353          0.5886
-buy_and_hold              3.3546          0.8129         -0.3372          0.5473
-dma_crossover             1.6790          0.8026         -0.2406          0.4365
+strategy                  3.0835          0.7233         -0.2408          0.6032
+buy_and_hold              3.5556          0.7190         -0.3372          0.5477
+dma_crossover             1.8340          0.6496         -0.2276          0.6159
 ```
 
 ## How it works
@@ -132,8 +132,9 @@ YFinanceProvider  →  MacroRegimeEngine  →  StrategyManager  →  RiskManager
    level of risk, capped by `max_leverage`.
 
 3. **`RiskManager`** (`core/risk_manager.py`) — the only gate before
-   execution. Halts trading for a cooldown on a >4% single-session drawdown
-   (circuit breaker), and permanently locks trading (writes
+   execution. Halts trading for 10 bars on a >4% single-session equity loss
+   (circuit breaker — on a daily index a bar is a session, so this is a >4%
+   one-bar loss measured against the previous close), and permanently locks trading (writes
    `TRADING_LOCKED.json`) on a >50% peak-to-trough drawdown (kill switch). The
    kill switch sits deliberately far beyond the strategy's own expected worst
    drawdown: the lock is irreversible, so a threshold near normal behaviour
@@ -142,7 +143,9 @@ YFinanceProvider  →  MacroRegimeEngine  →  StrategyManager  →  RiskManager
 4. **`MockBroker`** (`simulation/mock_broker.py`) — a stateful, long-only
    paper broker: $100,000 starting balance, 0.04% slippage per trade, interest
    charged on borrowed cash and yield credited on idle cash (so leverage is
-   never free), full ledger + equity curve. It also owns the **no-trade band**:
+   never free — and the same short rate is credited to the benchmarks' idle cash
+   and subtracted in every Sharpe, so nobody books risk-free carry as alpha),
+   full ledger + equity curve. It also owns the **no-trade band**:
    holding a constant exposure *fraction* would otherwise force a trade every
    bar as price drifts, bleeding slippage for no change in stance.
 
@@ -167,8 +170,8 @@ slippage, starting balance, walk-forward window sizes, ...) is centralized in
 
 The charts and tables below are real output from a single run of
 `python scripts/generate_readme_charts.py` against SPY daily OHLCV pulled
-through `yfinance` (evaluated 2015-01-02 → 2026-07-24, 2,906 bars, 91 trades,
-mean exposure 1.18x). Numbers shift slightly run-to-run as new bars arrive —
+through `yfinance` (evaluated 2015-01-02 → 2026-08-10, 2,917 bars, 91 trades,
+mean exposure 1.15x). Numbers shift slightly run-to-run as new bars arrive —
 this is one concrete snapshot, not a cherry-picked or fabricated result.
 
 **Strategy vs. benchmarks.** The regime strategy against plain buy-and-hold and
@@ -179,21 +182,52 @@ slippage and financing:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy | 3.4576 | 0.8655 | -0.2353 | 0.5886 |
-| buy_and_hold | 3.3546 | 0.8129 | -0.3372 | 0.5473 |
-| dma_crossover | 1.6790 | 0.8026 | -0.2406 | 0.4365 |
+| strategy | 3.0835 | 0.7233 | -0.2408 | 0.6032 |
+| buy_and_hold | 3.5556 | 0.7190 | -0.3372 | 0.5477 |
+| dma_crossover | 1.8340 | 0.6496 | -0.2276 | 0.6159 |
 
-The strategy beats buy-and-hold on all three axes that matter here: more total
-return, a better Sharpe, and a drawdown roughly 10 percentage points shallower.
+All three models are warmed on the same pre-evaluation history and rebased to the
+same $100,000 at the first reported bar. That parity is deliberate and was not
+always true: an earlier version fed the benchmarks only the evaluation slice, so
+the 200-DMA benchmark's rolling mean was undefined — and its position therefore
+flat — for the first ~200 reported bars, while the strategy was handed 520
+calendar days of warmup by design. Correcting it moved the DMA benchmark from
+1.68 to 1.72 total return on this sample (2015 was flat, so sitting in cash cost
+it little); the DMA's shortfall against buy-and-hold is real, not an artifact.
 
-The mechanism is worth being precise about, because it is easy to overclaim.
-The *edge* is the regime gate's risk-adjusted return — unlevered it earns a
-Sharpe near 0.99 against buy-and-hold's 0.81, largely by not sitting out
-V-shaped recoveries. But it earns that at lower volatility, because it holds
-cash during bear regimes, so unlevered it **trails** on raw return. Gearing
-(1.5x) is what converts the risk-adjusted edge into an absolute-return edge at
-comparable risk. Leverage is a consequence of the edge, not a substitute for
-one — and the volatility de-risk scalar is what makes carrying it defensible.
+Read that carefully: **the strategy does not beat buy-and-hold on return, and
+its Sharpe advantage is 0.004.** It returns 3.08 against buy-and-hold's 3.56,
+with a Sharpe of 0.723 against 0.719 — a gap the
+[bootstrap below](#how-much-of-this-is-noise) puts at about 1% of its own
+confidence interval, i.e. nothing. The one durable difference is a drawdown
+about 10 percentage points shallower (-24% vs -34%).
+
+An earlier version of this README claimed a clear edge (3.46 vs 3.35 return,
+0.87 vs 0.81 Sharpe). Neither claim survived two corrections:
+
+- **The circuit breaker was dead code.** The engine reset the breaker's session
+  baseline to the same equity value it then compared against, so measured
+  session drawdown was identically zero and the breaker never fired once in 13
+  years of SPY — not even in March 2020. With it live it trips 13 times, stands
+  the book down for 10 bars each time, and those stand-downs land
+  disproportionately at the bottom of selloffs, right before the rebound. That
+  costs ~0.66 of total return. The risk control is real, it does what it was
+  specified to do, and it is *expensive*. All three are true at once.
+- **Sharpe used a zero risk-free rate while the strategy was credited 2%/yr on
+  idle cash.** That books risk-free carry as alpha — and doubly so, since the
+  benchmarks got no such credit. Now one short rate (`cash_yield_rate`) is
+  credited to idle cash in *every* model and subtracted in *every* Sharpe.
+  Strategy Sharpe 0.850 → 0.723, buy-and-hold 0.833 → 0.719: most of the
+  apparent risk-adjusted edge was the accounting asymmetry, not the signal.
+
+The mechanism is worth being precise about. The *edge* such as it is comes from
+the regime gate's risk-adjusted return — unlevered it earns a better Sharpe than
+buy-and-hold, largely by not sitting out V-shaped recoveries. But it earns that
+at lower volatility, because it holds cash during bear regimes, so unlevered it
+trails badly on raw return. Gearing (1.5x) is what converts a risk-adjusted
+difference into something comparable on absolute return. Leverage is a
+consequence of the edge, not a substitute for one — and the volatility de-risk
+scalar is what makes carrying it defensible.
 
 **What the engine sees, and what it does about it.** Classification over time,
 with the exposure it produced. Risk comes off entirely only in
@@ -202,27 +236,88 @@ volatility rises:
 
 ![Regime classification timeline](images/regime_timeline.png)
 
-**Full-sample vs. walk-forward out-of-sample.** `--walk-forward` warms up and
-evaluates on rolling windows so reported performance only ever reflects
-out-of-sample bars — a check against overfitting to the full history:
+**Full-sample vs. walk-forward.** `--walk-forward` warms up and evaluates on
+rolling windows, so reported performance only reflects bars outside each
+window's own indicator warmup.
+
+Be precise about what that does and does not establish. It is out of sample with
+respect to *indicator state*. It is **not** out of sample with respect to the
+*configuration*: the comments in `config.py` record parameters chosen by looking
+at results on this same SPY history (the rebalance band raised 0.08 → 0.25
+because it "improved return, Sharpe and drawdown"; the kill switch 0.35 → 0.50;
+the ATR stop disabled because it "cost both return and Sharpe"). Every
+walk-forward window inherits that selection, so this procedure structurally
+cannot detect it. The ticker-decade grid further down is the more honest test,
+because those assets were not what the defaults were chosen on.
+
+`train_window` is also constrained: it must be at least
+`Settings.required_warmup_bars` (272 with the shipped defaults — bound by the
+20-bar realized-vol window plus the 252-bar rank lookback), and
+`run_walk_forward_backtest` raises if it is not. It used to be 180, against a
+200-bar trend MA and that 272-bar vol rank. The engine's relaxed `min_periods`
+happily produced labels anyway, from a *shorter* MA and a *truncated* volatility
+distribution — so the "out-of-sample" run was a different strategy than the
+full-sample run it was being compared to, and it failed in the flattering
+direction (a truncated vol rank marks fewer bars as elevated, so the book stays
+larger). Correcting it to 300 dropped walk-forward return from 3.08 to 2.84.
 
 ![Full-sample vs walk-forward equity](images/walkforward_vs_fullsample.png)
 
-Over 51 out-of-sample windows the result holds, which is the more meaningful
-version of the claim above:
+Over 49 out-of-sample windows the picture is worse, not better — which is the
+more meaningful version of the claim above:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy_walk_forward | 4.0768 | 0.8808 | -0.2439 | 0.5803 |
-| buy_and_hold | 3.9411 | 0.8467 | -0.3372 | 0.5512 |
-| dma_crossover | 1.6811 | 0.7693 | -0.2406 | 0.4338 |
+| strategy_walk_forward | 2.8416 | 0.6843 | -0.2395 | 0.5941 |
+| buy_and_hold | 3.7141 | 0.7306 | -0.3372 | 0.5495 |
+| dma_crossover | 1.8352 | 0.6442 | -0.2276 | 0.6176 |
+
+Out of sample the strategy loses to buy-and-hold on **both** return (2.84 vs
+3.71) and Sharpe (0.684 vs 0.731). Only the drawdown advantage survives. Take
+that at face value: on this asset over this history, what this engine reliably
+buys you is a shallower drawdown, paid for in return.
+
+### How much of this is noise?
+
+All of it, on the evidence available. `mrt backtest` prints a circular block
+bootstrap (2,000 resamples, blocks of ~14 bars so volatility clustering
+survives) beside every headline number, and a **paired** Sharpe test — the same
+resampled blocks are drawn from the strategy and the benchmark, so what is
+bootstrapped is the *spread* between two correlated models rather than two
+independent noisy levels. Full sample:
+
+| model | total_return (95% CI) | sharpe_ratio (95% CI) |
+|---|---|---|
+| strategy | 3.0835 [0.4345, 10.0323] | 0.7233 [0.1506, 1.2935] |
+| buy_and_hold | 3.5556 [0.5379, 11.5962] | 0.7190 [0.1865, 1.2967] |
+| dma_crossover | 1.8340 [0.3490, 4.9094] | 0.6496 [0.1096, 1.2121] |
+
+| comparison | Sharpe difference (95% CI) | p |
+|---|---|---|
+| strategy − buy_and_hold, full sample | +0.0043 [−0.4633, +0.4530] | 0.98 |
+| strategy − buy_and_hold, walk-forward | −0.0463 [−0.4917, +0.4102] | 0.86 |
+
+The Sharpe difference is about 1% of its own confidence interval. Eleven years
+of daily bars is simply not enough data to resolve a gap this size: the
+standard error of an annualized Sharpe on ~2,900 bars is roughly ±0.35, so
+nothing smaller than about half a Sharpe point could be distinguished here no
+matter how the strategy were built. **The correct reading of this project's
+headline is that the regime overlay is indistinguishable from buy-and-hold on
+risk-adjusted return, with a materially shallower drawdown.** The drawdown
+difference is the one claim the data supports.
 
 ### Where this does *not* work
 
-The parameters were chosen by checking robustness across SPY, QQQ, IWM, EFA and
-EEM over two disjoint decades (2005-2015 and 2015-2026) rather than by tuning to
-the headline sample. Across those ten ticker-decades the strategy wins **19 of 30**
-individual comparisons. The full grid, so the failures are visible:
+The parameters were sanity-checked across SPY, QQQ, IWM, EFA and EEM over two
+disjoint decades (2005-2015 and 2015-2026). To be clear about the direction of
+that check: several defaults *were* chosen by looking at SPY results on the
+reported sample (see `config.py`), and this grid is where that shows up — SPY is
+the asset the defaults were validated for, and it is the asset that looks best.
+The full grid, so the failures are visible:
+
+> **Stale:** the strategy columns below were produced before the circuit-breaker
+> fix and are regenerated in a later commit on this branch. The buy-and-hold
+> columns are unaffected.
 
 | era | ticker | return | vs B&H | Sharpe | vs B&H | max DD | vs B&H | wins |
 |---|---|---|---|---|---|---|---|---|
@@ -266,7 +361,7 @@ Reproduce all of the above with `python scripts/generate_readme_charts.py`, or
 ## CLI
 
 ```bash
-mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--interval 1d] [--walk-forward]
+mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--interval 1d] [--walk-forward] [--no-bootstrap]
 mrt dashboard [--host 0.0.0.0] [--port 8501]
 ```
 
@@ -311,7 +406,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 50 tests, no network required
+pytest -q               # 87 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

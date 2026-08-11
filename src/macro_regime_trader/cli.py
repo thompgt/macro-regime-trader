@@ -10,11 +10,16 @@ import click
 import pandas as pd
 
 from macro_regime_trader.backtest.analytics import compute_metrics
-from macro_regime_trader.backtest.benchmarks import buy_and_hold_equity, dma_crossover_equity
+from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
 from macro_regime_trader.backtest.engine import (
     chain_walk_forward_equity,
     run_backtest_from,
     run_walk_forward_backtest,
+)
+from macro_regime_trader.backtest.uncertainty import (
+    Interval,
+    PairedSharpeResult,
+    summarize_uncertainty,
 )
 from macro_regime_trader.config import get_settings
 from macro_regime_trader.data.yfinance_provider import YFinanceProvider
@@ -30,6 +35,30 @@ def _format_metrics_table(rows: dict[str, dict[str, float]]) -> str:
     for name, metrics in rows.items():
         line = f"{name:<16}" + "".join(f"{metrics[c]:>16.4f}" for c in columns)
         lines.append(line)
+    return "\n".join(lines)
+
+
+def _format_uncertainty(
+    intervals: dict[str, dict[str, Interval]],
+    comparisons: dict[str, PairedSharpeResult],
+) -> str:
+    """Render bootstrap CIs and paired tests beside the point estimates.
+
+    Point estimates on their own invite a reader to treat a 0.05 Sharpe gap over
+    2,900 bars as a result. These blocks exist so the reader cannot.
+    """
+    lines = ["", "95% CIs (circular block bootstrap, 2000 resamples)", ""]
+    header = f"{'model':<16}{'total_return':>28}{'sharpe_ratio':>28}"
+    lines += [header, "-" * len(header)]
+    for name, metrics in intervals.items():
+        lines.append(
+            f"{name:<16}{str(metrics['total_return']):>28}{str(metrics['sharpe_ratio']):>28}"
+        )
+
+    if comparisons:
+        lines += ["", "Paired Sharpe difference vs buy_and_hold (same blocks resampled from both)"]
+        for name, result in comparisons.items():
+            lines.append(f"  {name:<14} {result}")
     return "\n".join(lines)
 
 
@@ -50,7 +79,20 @@ def main() -> None:
     default=False,
     help="Run rolling walk-forward evaluation instead of one full-sample backtest.",
 )
-def backtest(ticker: str, start: str, end: str | None, interval: str, walk_forward: bool) -> None:
+@click.option(
+    "--bootstrap/--no-bootstrap",
+    default=True,
+    show_default=True,
+    help="Report block-bootstrap confidence intervals and a paired Sharpe test.",
+)
+def backtest(
+    ticker: str,
+    start: str,
+    end: str | None,
+    interval: str,
+    walk_forward: bool,
+    bootstrap: bool,
+) -> None:
     """Fetch real market data and run the strategy against buy-and-hold and DMA benchmarks."""
     settings = get_settings()
     provider = YFinanceProvider(cache_dir=settings.data_cache_dir)
@@ -84,14 +126,17 @@ def backtest(ticker: str, start: str, end: str | None, interval: str, walk_forwa
         strategy_equity = result.equity_curve
         click.echo(f"Mean exposure: {result.exposure.mean():.2f}x\n")
 
-    benchmark_index = strategy_equity.index
-    bench_ohlcv = ohlcv.loc[benchmark_index]
-    rows = {
-        "strategy": compute_metrics(strategy_equity),
-        "buy_and_hold": compute_metrics(buy_and_hold_equity(bench_ohlcv, settings)),
-        "dma_crossover": compute_metrics(dma_crossover_equity(bench_ohlcv, settings)),
-    }
+    # Benchmarks are simulated over the whole fetched frame (warmup included)
+    # and only then sliced to the reported window, so the DMA benchmark is not
+    # stuck in cash through a warmup the strategy was handed for free.
+    benchmarks = evaluate_benchmarks(ohlcv, strategy_equity.index, settings)
+    curves = {"strategy": strategy_equity, **benchmarks}
+    rows = {name: compute_metrics(curve, settings) for name, curve in curves.items()}
     click.echo(_format_metrics_table(rows))
+
+    if bootstrap:
+        intervals, comparisons = summarize_uncertainty(curves, "buy_and_hold", settings)
+        click.echo(_format_uncertainty(intervals, comparisons))
 
 
 @main.command()
