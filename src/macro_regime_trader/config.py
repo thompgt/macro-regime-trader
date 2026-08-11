@@ -83,7 +83,14 @@ class Settings(BaseSettings):
     reentry_cooldown_bars: int = 5
 
     # Backtest
-    train_window: int = 180
+    # Walk-forward warmup segment. Must be at least `required_warmup_bars`, or
+    # the "out-of-sample" run is not the same strategy: the regime engine
+    # relaxes min_periods so short histories still classify, which silently
+    # substitutes a shorter trend MA and ranks volatility against a truncated
+    # distribution. This was 180 against a 200-bar trend and a 20+252-bar vol
+    # rank, so every walk-forward window ran a different engine than the
+    # full-sample run it was being compared to.
+    train_window: int = 300
     test_window: int = 60
     benchmark_dma_window: int = 200
     # Calendar days of history fetched *before* the requested start date, used
@@ -98,6 +105,30 @@ class Settings(BaseSettings):
     # measurably cost both return and Sharpe (it sells dips and re-enters
     # higher). Kept available because it is useful for higher-volatility assets.
     use_atr_stop: bool = False
+
+    @property
+    def required_warmup_bars(self) -> int:
+        """Bars of history needed before every feature is at full fidelity.
+
+        ``MacroRegimeEngine`` deliberately relaxes ``min_periods`` on its rolling
+        windows so a short history still produces labels instead of sitting in
+        warmup forever. That is a convenience for exploratory runs, not an
+        equivalence: below this many bars the engine is running a *shorter*
+        trend MA and ranking realized volatility against a *truncated*
+        distribution. Any evaluation that claims to compare like with like --
+        walk-forward above all -- has to clear this bar.
+
+        The binding constraint is the volatility rank, which needs
+        ``realized_vol_window`` returns before it has a single observation to
+        rank and then ``realized_vol_lookback`` of those to rank against.
+        """
+        return max(
+            self.ema_slow,
+            self.trend_window,
+            self.reclaim_window,
+            self.volume_zscore_window,
+            self.realized_vol_window + self.realized_vol_lookback,
+        )
 
 
 def get_settings() -> Settings:

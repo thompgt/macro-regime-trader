@@ -90,7 +90,7 @@ Example `mrt backtest` output:
 Fetching SPY 1d bars from 2013-07-30 (warmup) / 2015-01-01 (evaluated) to latest...
 Loaded 3277 bars (360 used as warmup).
 
-Mean exposure: 1.18x
+Mean exposure: 1.15x
 
 model               total_return    sharpe_ratio    max_drawdown        win_rate
 --------------------------------------------------------------------------------
@@ -171,7 +171,7 @@ slippage, starting balance, walk-forward window sizes, ...) is centralized in
 The charts and tables below are real output from a single run of
 `python scripts/generate_readme_charts.py` against SPY daily OHLCV pulled
 through `yfinance` (evaluated 2015-01-02 → 2026-08-10, 2,917 bars, 91 trades,
-mean exposure 1.18x). Numbers shift slightly run-to-run as new bars arrive —
+mean exposure 1.15x). Numbers shift slightly run-to-run as new bars arrive —
 this is one concrete snapshot, not a cherry-picked or fabricated result.
 
 **Strategy vs. benchmarks.** The regime strategy against plain buy-and-hold and
@@ -250,19 +250,30 @@ walk-forward window inherits that selection, so this procedure structurally
 cannot detect it. The ticker-decade grid further down is the more honest test,
 because those assets were not what the defaults were chosen on.
 
+`train_window` is also constrained: it must be at least
+`Settings.required_warmup_bars` (272 with the shipped defaults — bound by the
+20-bar realized-vol window plus the 252-bar rank lookback), and
+`run_walk_forward_backtest` raises if it is not. It used to be 180, against a
+200-bar trend MA and that 272-bar vol rank. The engine's relaxed `min_periods`
+happily produced labels anyway, from a *shorter* MA and a *truncated* volatility
+distribution — so the "out-of-sample" run was a different strategy than the
+full-sample run it was being compared to, and it failed in the flattering
+direction (a truncated vol rank marks fewer bars as elevated, so the book stays
+larger). Correcting it to 300 dropped walk-forward return from 3.08 to 2.84.
+
 ![Full-sample vs walk-forward equity](images/walkforward_vs_fullsample.png)
 
-Over 51 out-of-sample windows the picture is worse, not better — which is the
+Over 49 out-of-sample windows the picture is worse, not better — which is the
 more meaningful version of the claim above:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy_walk_forward | 3.0764 | 0.6850 | -0.2439 | 0.5933 |
-| buy_and_hold | 3.9411 | 0.7313 | -0.3372 | 0.5512 |
-| dma_crossover | 1.9551 | 0.6489 | -0.2276 | 0.6185 |
+| strategy_walk_forward | 2.8416 | 0.6843 | -0.2395 | 0.5941 |
+| buy_and_hold | 3.7141 | 0.7306 | -0.3372 | 0.5495 |
+| dma_crossover | 1.8352 | 0.6442 | -0.2276 | 0.6176 |
 
-Out of sample the strategy loses to buy-and-hold on **both** return (3.08 vs
-3.94) and Sharpe (0.685 vs 0.731). Only the drawdown advantage survives. Take
+Out of sample the strategy loses to buy-and-hold on **both** return (2.84 vs
+3.71) and Sharpe (0.684 vs 0.731). Only the drawdown advantage survives. Take
 that at face value: on this asset over this history, what this engine reliably
 buys you is a shallower drawdown, paid for in return.
 
@@ -350,7 +361,7 @@ Reproduce all of the above with `python scripts/generate_readme_charts.py`, or
 ## CLI
 
 ```bash
-mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--interval 1d] [--walk-forward]
+mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--interval 1d] [--walk-forward] [--no-bootstrap]
 mrt dashboard [--host 0.0.0.0] [--port 8501]
 ```
 
@@ -395,7 +406,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 66 tests, no network required
+pytest -q               # 80 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

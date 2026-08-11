@@ -225,6 +225,23 @@ def run_walk_forward_backtest(
     own train segment and evaluated on its OOS test segment.
     """
     settings = settings or get_settings()
+
+    # A train window shorter than the engine's own lookbacks does not produce a
+    # warmed-up version of this strategy -- it produces a different strategy,
+    # because the relaxed min_periods substitute a shorter trend MA and a
+    # truncated volatility distribution. Comparing that to the full-sample run
+    # is meaningless, and it fails in the flattering direction: the truncated
+    # vol rank makes fewer bars look "elevated", so the book stays larger.
+    required = settings.required_warmup_bars
+    if settings.train_window < required:
+        raise ValueError(
+            f"train_window={settings.train_window} is shorter than the engine's own "
+            f"lookbacks (needs >= {required} bars: max of ema_slow, trend_window, "
+            f"reclaim_window, volume_zscore_window, realized_vol_window + "
+            f"realized_vol_lookback). Walk-forward windows would run a different "
+            f"strategy than the full-sample run they are compared against."
+        )
+
     windows = walk_forward_windows(len(ohlcv), settings.train_window, settings.test_window)
 
     results = []

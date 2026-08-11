@@ -47,6 +47,30 @@ def settings() -> Settings:
     )
 
 
+@pytest.fixture
+def wf_settings() -> Settings:
+    """Walk-forward settings whose lookbacks are scaled down *consistently*.
+
+    `settings` shrinks only the EMA/Donchian/ATR windows, which leaves
+    train_window=60 far below the 200-bar trend MA and the 20+252-bar volatility
+    rank. run_walk_forward_backtest now rejects that outright, because such a
+    window runs a materially different engine than the full-sample comparison.
+    """
+    return Settings(
+        train_window=60,
+        test_window=30,
+        ema_fast=5,
+        ema_slow=10,
+        donchian_window=10,
+        atr_window=5,
+        trend_window=30,
+        reclaim_window=5,
+        volume_zscore_window=10,
+        realized_vol_window=5,
+        realized_vol_lookback=40,
+    )
+
+
 def test_run_backtest_produces_full_length_equity_curve(settings):
     ohlcv = _synthetic_ohlcv(120, seed=1)
     result = run_backtest(ohlcv, settings)
@@ -66,13 +90,36 @@ def test_walk_forward_windows_are_contiguous_and_non_overlapping():
         assert train_slice.stop == test_slice.start
 
 
-def test_run_walk_forward_backtest_covers_oos_segments_only(settings):
+def test_run_walk_forward_backtest_covers_oos_segments_only(wf_settings):
     ohlcv = _synthetic_ohlcv(200, seed=2)
-    results = run_walk_forward_backtest(ohlcv, settings)
+    results = run_walk_forward_backtest(ohlcv, wf_settings)
     assert len(results) > 0
     total_oos_bars = sum(len(r.equity_curve) for r in results)
     assert total_oos_bars <= len(ohlcv)
-    assert all(len(r.equity_curve) == settings.test_window for r in results)
+    assert all(len(r.equity_curve) == wf_settings.test_window for r in results)
+
+
+def test_walk_forward_rejects_a_train_window_shorter_than_the_lookbacks(settings):
+    """An "OOS" window that cannot warm the engine is a different strategy.
+
+    settings.train_window is 60 against a 200-bar trend MA and a 20+252-bar
+    volatility rank. The engine's relaxed min_periods would happily produce
+    labels anyway -- from a shorter MA and a truncated vol distribution -- and
+    the resulting numbers would be compared against a full-sample run that used
+    neither. Fail loudly instead.
+    """
+    assert settings.train_window < settings.required_warmup_bars
+    with pytest.raises(ValueError, match="shorter than the engine's own"):
+        run_walk_forward_backtest(_synthetic_ohlcv(400, seed=2), settings)
+
+
+def test_required_warmup_bars_is_bound_by_the_volatility_rank():
+    settings = Settings()
+    assert settings.required_warmup_bars == (
+        settings.realized_vol_window + settings.realized_vol_lookback
+    )
+    # The shipped default must clear its own bar.
+    assert settings.train_window >= settings.required_warmup_bars
 
 
 def test_chain_walk_forward_equity_compounds_across_windows():
@@ -108,13 +155,13 @@ def test_chain_walk_forward_equity_handles_empty_input():
     assert chain_walk_forward_equity([], starting_balance=100.0).empty
 
 
-def test_walk_forward_chaining_avoids_seam_discontinuities(settings):
+def test_walk_forward_chaining_avoids_seam_discontinuities(wf_settings):
     """The chained curve must not contain artificial jumps at window seams."""
     ohlcv = _synthetic_ohlcv(400, seed=11)
-    results = run_walk_forward_backtest(ohlcv, settings)
+    results = run_walk_forward_backtest(ohlcv, wf_settings)
     assert len(results) > 2
 
-    chained = chain_walk_forward_equity(results, settings.starting_balance)
+    chained = chain_walk_forward_equity(results, wf_settings.starting_balance)
     naive = pd.concat([r.equity_curve for r in results]).sort_index()
     naive = naive[~naive.index.duplicated(keep="first")]
 
