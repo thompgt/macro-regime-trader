@@ -188,9 +188,25 @@ def walk_forward_windows(
 ) -> list[tuple[slice, slice]]:
     """Rolling (train_slice, test_slice) index-position pairs.
 
-    The train segment only serves as indicator warmup (EMA/Donchian/ATR history) --
-    none of this engine's parameters are fitted -- so each test window is the true
-    out-of-sample segment for reporting.
+    The train segment serves as indicator warmup (EMA/Donchian/ATR history)
+    only; nothing is refit inside the loop, so each test window is out of sample
+    *with respect to the indicator state*.
+
+    It is **not** out of sample with respect to the configuration. Read
+    ``config.py`` and the fitting is documented in the comments: the rebalance
+    band was raised 0.08 -> 0.25 because it "improved return, Sharpe and
+    drawdown", the kill switch 0.35 -> 0.50 because 0.35 fired during ordinary
+    2008/2020-scale declines, and the ATR stop was disabled because it "cost
+    both return and Sharpe". Those choices were made by looking at results on
+    the same SPY history this walk-forward runs over. Re-running a configuration
+    selected on the full sample across rolling windows of that same sample
+    cannot detect the resulting selection bias -- every window inherits it.
+
+    So treat walk-forward here as a check that the *signal* is not being fit
+    bar-by-bar, not as an out-of-sample validation of the parameter set. A
+    genuinely clean read requires a holdout never looked at during
+    configuration, or a different asset entirely (see the ticker-decade grid in
+    the README, where the failures are visible).
     """
     windows = []
     start = 0

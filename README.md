@@ -236,9 +236,19 @@ volatility rises:
 
 ![Regime classification timeline](images/regime_timeline.png)
 
-**Full-sample vs. walk-forward out-of-sample.** `--walk-forward` warms up and
-evaluates on rolling windows so reported performance only ever reflects
-out-of-sample bars — a check against overfitting to the full history:
+**Full-sample vs. walk-forward.** `--walk-forward` warms up and evaluates on
+rolling windows, so reported performance only reflects bars outside each
+window's own indicator warmup.
+
+Be precise about what that does and does not establish. It is out of sample with
+respect to *indicator state*. It is **not** out of sample with respect to the
+*configuration*: the comments in `config.py` record parameters chosen by looking
+at results on this same SPY history (the rebalance band raised 0.08 → 0.25
+because it "improved return, Sharpe and drawdown"; the kill switch 0.35 → 0.50;
+the ATR stop disabled because it "cost both return and Sharpe"). Every
+walk-forward window inherits that selection, so this procedure structurally
+cannot detect it. The ticker-decade grid further down is the more honest test,
+because those assets were not what the defaults were chosen on.
 
 ![Full-sample vs walk-forward equity](images/walkforward_vs_fullsample.png)
 
@@ -287,9 +297,12 @@ difference is the one claim the data supports.
 
 ### Where this does *not* work
 
-The parameters were chosen by checking robustness across SPY, QQQ, IWM, EFA and
-EEM over two disjoint decades (2005-2015 and 2015-2026) rather than by tuning to
-the headline sample. The full grid, so the failures are visible:
+The parameters were sanity-checked across SPY, QQQ, IWM, EFA and EEM over two
+disjoint decades (2005-2015 and 2015-2026). To be clear about the direction of
+that check: several defaults *were* chosen by looking at SPY results on the
+reported sample (see `config.py`), and this grid is where that shows up — SPY is
+the asset the defaults were validated for, and it is the asset that looks best.
+The full grid, so the failures are visible:
 
 > **Stale:** the strategy columns below were produced before the circuit-breaker
 > fix and are regenerated in a later commit on this branch. The buy-and-hold
