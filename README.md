@@ -94,7 +94,7 @@ Mean exposure: 1.18x
 
 model               total_return    sharpe_ratio    max_drawdown        win_rate
 --------------------------------------------------------------------------------
-strategy                  3.7438          0.8939         -0.2353          0.5888
+strategy                  3.0835          0.8501         -0.2408          0.6032
 buy_and_hold              3.5556          0.8326         -0.3372          0.5477
 dma_crossover             1.7231          0.7889         -0.2406          0.4643
 ```
@@ -132,8 +132,9 @@ YFinanceProvider  →  MacroRegimeEngine  →  StrategyManager  →  RiskManager
    level of risk, capped by `max_leverage`.
 
 3. **`RiskManager`** (`core/risk_manager.py`) — the only gate before
-   execution. Halts trading for a cooldown on a >4% single-session drawdown
-   (circuit breaker), and permanently locks trading (writes
+   execution. Halts trading for 10 bars on a >4% single-session equity loss
+   (circuit breaker — on a daily index a bar is a session, so this is a >4%
+   one-bar loss measured against the previous close), and permanently locks trading (writes
    `TRADING_LOCKED.json`) on a >50% peak-to-trough drawdown (kill switch). The
    kill switch sits deliberately far beyond the strategy's own expected worst
    drawdown: the lock is irreversible, so a threshold near normal behaviour
@@ -179,7 +180,7 @@ slippage and financing:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy | 3.7438 | 0.8939 | -0.2353 | 0.5888 |
+| strategy | 3.0835 | 0.8501 | -0.2408 | 0.6032 |
 | buy_and_hold | 3.5556 | 0.8326 | -0.3372 | 0.5477 |
 | dma_crossover | 1.7231 | 0.7889 | -0.2406 | 0.4643 |
 
@@ -192,17 +193,31 @@ calendar days of warmup by design. Correcting it moved the DMA benchmark from
 1.68 to 1.72 total return on this sample (2015 was flat, so sitting in cash cost
 it little); the DMA's shortfall against buy-and-hold is real, not an artifact.
 
-The strategy beats buy-and-hold on all three axes that matter here: more total
-return, a better Sharpe, and a drawdown roughly 10 percentage points shallower.
+Read that carefully: **the strategy does not beat buy-and-hold on return.** It
+returns 3.08 against buy-and-hold's 3.56. What it does deliver is a drawdown
+about 10 percentage points shallower (-24% vs -34%) and a marginally higher
+Sharpe (0.850 vs 0.833) — and, as the [uncertainty](#how-much-of-this-is-noise)
+section below shows, that Sharpe gap is well inside the noise band and should
+not be read as an edge.
 
-The mechanism is worth being precise about, because it is easy to overclaim.
-The *edge* is the regime gate's risk-adjusted return — unlevered it earns a
-Sharpe near 0.99 against buy-and-hold's 0.81, largely by not sitting out
-V-shaped recoveries. But it earns that at lower volatility, because it holds
-cash during bear regimes, so unlevered it **trails** on raw return. Gearing
-(1.5x) is what converts the risk-adjusted edge into an absolute-return edge at
-comparable risk. Leverage is a consequence of the edge, not a substitute for
-one — and the volatility de-risk scalar is what makes carrying it defensible.
+An earlier version of this README claimed a return edge (3.46 vs 3.35). That
+claim did not survive fixing the circuit breaker, which had been dead code: the
+engine reset the breaker's session baseline to the same equity value it then
+compared against, so measured session drawdown was identically zero and the
+breaker never fired once in 13 years of SPY — not even in March 2020. With it
+live it trips 13 times, stands the book down for 10 bars each time, and those
+stand-downs land disproportionately at the bottom of selloffs, right before the
+rebound. That costs ~0.66 of total return. The risk control is real, it is
+doing what it was specified to do, and it is *expensive*. Both facts are true.
+
+The mechanism is worth being precise about. The *edge* such as it is comes from
+the regime gate's risk-adjusted return — unlevered it earns a better Sharpe than
+buy-and-hold, largely by not sitting out V-shaped recoveries. But it earns that
+at lower volatility, because it holds cash during bear regimes, so unlevered it
+trails badly on raw return. Gearing (1.5x) is what converts a risk-adjusted
+difference into something comparable on absolute return. Leverage is a
+consequence of the edge, not a substitute for one — and the volatility de-risk
+scalar is what makes carrying it defensible.
 
 **What the engine sees, and what it does about it.** Classification over time,
 with the exposure it produced. Risk comes off entirely only in
@@ -217,21 +232,29 @@ out-of-sample bars — a check against overfitting to the full history:
 
 ![Full-sample vs walk-forward equity](images/walkforward_vs_fullsample.png)
 
-Over 51 out-of-sample windows the result holds, which is the more meaningful
-version of the claim above:
+Over 51 out-of-sample windows the picture is worse, not better — which is the
+more meaningful version of the claim above:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy_walk_forward | 4.0768 | 0.8808 | -0.2439 | 0.5803 |
+| strategy_walk_forward | 3.0764 | 0.8114 | -0.2439 | 0.5933 |
 | buy_and_hold | 3.9411 | 0.8467 | -0.3372 | 0.5512 |
 | dma_crossover | 1.8339 | 0.7898 | -0.2406 | 0.4671 |
+
+Out of sample the strategy loses to buy-and-hold on **both** return (3.08 vs
+3.94) and Sharpe (0.811 vs 0.847). Only the drawdown advantage survives. Take
+that at face value: on this asset over this history, what this engine reliably
+buys you is a shallower drawdown, paid for in return.
 
 ### Where this does *not* work
 
 The parameters were chosen by checking robustness across SPY, QQQ, IWM, EFA and
 EEM over two disjoint decades (2005-2015 and 2015-2026) rather than by tuning to
-the headline sample. Across those ten ticker-decades the strategy wins **19 of 30**
-individual comparisons. The full grid, so the failures are visible:
+the headline sample. The full grid, so the failures are visible:
+
+> **Stale:** the strategy columns below were produced before the circuit-breaker
+> fix and are regenerated in a later commit on this branch. The buy-and-hold
+> columns are unaffected.
 
 | era | ticker | return | vs B&H | Sharpe | vs B&H | max DD | vs B&H | wins |
 |---|---|---|---|---|---|---|---|---|
@@ -320,7 +343,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 50 tests, no network required
+pytest -q               # 63 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

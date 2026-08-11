@@ -61,21 +61,28 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
 
     exposures: list[float] = []
     cooldown_remaining = 0
-    session_date = None
+    previous_equity: float | None = None
 
     for (timestamp, row), signal in zip(ohlcv.iterrows(), lagged_signals, strict=True):
         price = float(row["close"])
 
-        # The circuit breaker measures loss within a session; tell the risk
-        # manager when the calendar session rolls over so its baseline tracks.
-        bar_date = timestamp.date() if hasattr(timestamp, "date") else timestamp
-        if bar_date != session_date:
-            session_date = bar_date
-            risk.reset_session(broker.total_equity(price))
+        # The circuit breaker measures loss over one session against a baseline
+        # struck at the start of it. On a daily index a bar *is* a session, so
+        # the baseline is the equity carried in from the previous bar's close.
+        #
+        # This used to reset the baseline to `broker.total_equity(price)` -- the
+        # equity at *this* bar's close, i.e. the exact number risk.validate()
+        # then compared against -- whenever the bar date changed. On a daily
+        # index the date changes every bar, so the measured session drawdown was
+        # identically zero and the breaker was dead code: a synthetic 50%
+        # one-bar crash produced no halt, and neither did March 2020.
+        if previous_equity is not None:
+            risk.reset_session(previous_equity)
 
         if signal is None:
             exposures.append(0.0)
             broker.step(timestamp, price, 0.0, None)
+            previous_equity = broker.total_equity(price)
             continue
 
         decision = risk.validate(signal, current_equity=broker.total_equity(price))
@@ -97,6 +104,7 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
         # was requested: the broker's no-trade band may have deferred the trade.
         equity_after = broker.total_equity(price)
         exposures.append(broker.position_qty * price / equity_after if equity_after else 0.0)
+        previous_equity = equity_after
 
     equity_curve = pd.Series(broker.equity_curve, index=ohlcv.index, name="strategy")
     return BacktestResult(

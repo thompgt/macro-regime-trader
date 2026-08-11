@@ -212,6 +212,57 @@ def test_execution_is_lagged_one_bar(settings):
     )
 
 
+CRASH_BAR = 250
+
+
+def _one_bar_crash_ohlcv(crash_pct: float = 0.20) -> pd.DataFrame:
+    """A calm uptrend with a single catastrophic bar that fully recovers next bar.
+
+    Deliberately a V-spike rather than a permanent crash: a permanent 20% gap
+    down flips the regime classifier to ``structural_bear`` on its own, so the
+    resulting flat book would prove nothing about the circuit breaker. Here the
+    trend is intact on either side of the spike, so any stand-down on and after
+    the crash bar can only have come from the breaker.
+    """
+    ohlcv = _synthetic_ohlcv(320, seed=42, drift=0.0012)
+    close = ohlcv["close"].copy()
+    close.iloc[CRASH_BAR] *= 1.0 - crash_pct
+    return ohlcv.assign(close=close, high=close * 1.005, low=close * 0.995, open=close * 1.001)
+
+
+def test_circuit_breaker_halts_on_a_single_bar_crash(settings):
+    """A >4% one-bar equity loss must trip the breaker and stand the book down.
+
+    Regression test for a breaker that was dead code: the engine reset the
+    session baseline to the *same* equity value it then validated against, so
+    measured session drawdown was identically zero and even a 20% one-bar crash
+    produced no halt at all -- and neither did March 2020 on real SPY data.
+    """
+    settings = Settings(**{**settings.model_dump(), "use_atr_stop": False})
+    result = run_backtest(_one_bar_crash_ohlcv(), settings)
+
+    # Long into the crash, so the crash bar is a large one-bar equity loss.
+    assert result.exposure.iloc[CRASH_BAR - 1] > 0.5
+    one_bar_loss = 1.0 - (
+        result.equity_curve.iloc[CRASH_BAR] / result.equity_curve.iloc[CRASH_BAR - 1]
+    )
+    assert one_bar_loss > settings.circuit_breaker_drawdown_pct
+
+    # The crash bar itself is vetoed, and the halt runs for halt_steps more bars.
+    halted = result.exposure.iloc[CRASH_BAR : CRASH_BAR + settings.circuit_breaker_halt_steps]
+    assert (halted == 0.0).all()
+    # ...then the book comes back on, since the trend was never broken.
+    assert result.exposure.iloc[CRASH_BAR + settings.circuit_breaker_halt_steps + 2] > 0.0
+
+
+def test_circuit_breaker_does_not_fire_in_a_calm_market(settings):
+    """The breaker must stay out of the way of ordinary bars."""
+    result = run_backtest(_synthetic_ohlcv(320, seed=42, drift=0.0012), settings)
+    # No 4% one-bar loss in a 1%-vol synthetic path, so the book should stay on
+    # essentially throughout once the engine is warm.
+    assert (result.exposure.iloc[200:] > 0.0).mean() > 0.9
+
+
 def test_run_backtest_from_rebases_and_restricts_window(settings):
     ohlcv = _synthetic_ohlcv(300, seed=6)
     evaluation_start = ohlcv.index[150]
