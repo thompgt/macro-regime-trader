@@ -351,6 +351,27 @@ def test_circuit_breaker_does_not_fire_in_a_calm_market(settings):
     assert (result.exposure.iloc[200:] > 0.0).mean() > 0.9
 
 
+def test_backtest_is_invariant_to_truncation(settings):
+    """The whole pipeline, not just the classifier, must be causal.
+
+    test_macro_engine.py proves the regime labels are truncation-invariant. This
+    extends the property through sizing, risk and execution: withholding future
+    bars must not change any equity, exposure or regime value the engine has
+    already produced. A non-causal feature anywhere downstream -- a stop sized
+    off a future ATR, a vol scalar normalized over the full sample -- shows up
+    here even though every individual bar still "looks" lagged.
+    """
+    ohlcv = _synthetic_ohlcv(500, seed=77)
+    full = run_backtest(ohlcv, settings)
+    rng = np.random.default_rng(5)
+
+    for k in rng.integers(100, len(ohlcv) + 1, size=12):
+        truncated = run_backtest(ohlcv.iloc[:k], settings)
+        pd.testing.assert_series_equal(truncated.equity_curve, full.equity_curve.iloc[:k])
+        pd.testing.assert_series_equal(truncated.exposure, full.exposure.iloc[:k])
+        pd.testing.assert_series_equal(truncated.regimes, full.regimes.iloc[:k])
+
+
 def test_run_backtest_from_rebases_and_restricts_window(settings):
     ohlcv = _synthetic_ohlcv(300, seed=6)
     evaluation_start = ohlcv.index[150]
