@@ -54,9 +54,19 @@ class RiskManager:
     settings:
         Configuration object. Defaults to ``get_settings()``.
     base_dir:
-        Directory the lock file is read from / written to. Defaults to the
-        current working directory. Pass ``tmp_path`` in tests to keep stray
-        ``TRADING_LOCKED.json`` files out of the repo.
+        Directory the lock file is read from / written to. Defaults to
+        ``settings.data_cache_dir`` -- *not* the current working directory,
+        which meant a deep-drawdown backtest dropped a ``TRADING_LOCKED.json``
+        into whatever directory the user happened to run from, typically the
+        repo root, where nothing in the backtest path ever read it again.
+    persist_lock:
+        Whether tripping the kill switch writes the lock file at all. The lock
+        exists so a *live* process cannot be restarted back into a blown
+        account. A simulation has no such continuity: its RiskManager is created
+        and discarded within one function call, so the file is pure litter and,
+        worse, a stale one can silently lock an unrelated later run. Backtests
+        pass ``False``; the in-memory lock still takes effect for the rest of
+        the run either way.
     check_existing_lock:
         If True, the constructor checks ``base_dir / settings.lock_file_path``
         for a pre-existing lock file and, if found, starts the manager in a
@@ -69,10 +79,14 @@ class RiskManager:
         settings: Settings | None = None,
         base_dir: str | Path | None = None,
         check_existing_lock: bool = False,
+        persist_lock: bool = True,
     ) -> None:
         self.settings = settings or get_settings()
-        self.base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
+        self.base_dir = (
+            Path(base_dir) if base_dir is not None else Path(self.settings.data_cache_dir)
+        )
         self.lock_file_path = self.base_dir / self.settings.lock_file_path
+        self.persist_lock = persist_lock
 
         self._locked: bool = False
         self._peak_equity: float | None = None
@@ -169,6 +183,8 @@ class RiskManager:
 
     def _trip_kill_switch(self, drawdown_pct: float, current_equity: float) -> None:
         self._locked = True
+        if not self.persist_lock:
+            return
         payload = {
             "reason": "kill_switch_triggered",
             "peak_equity": self._peak_equity,

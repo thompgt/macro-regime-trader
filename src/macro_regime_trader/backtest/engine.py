@@ -49,7 +49,11 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
 
     engine = MacroRegimeEngine(settings)
     strategy = StrategyManager(settings)
-    risk = RiskManager(settings)
+    # persist_lock=False: a backtest's RiskManager lives and dies inside this
+    # call, so writing TRADING_LOCKED.json would only litter the user's working
+    # directory with a file nothing here ever reads -- and risk a stale one
+    # locking an unrelated later run. The in-memory lock still applies.
+    risk = RiskManager(settings, persist_lock=False)
     broker = MockBroker(settings)
 
     regimes = engine.classify(ohlcv)

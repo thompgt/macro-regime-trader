@@ -406,7 +406,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 84 tests, no network required
+pytest -q               # 87 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

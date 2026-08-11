@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from macro_regime_trader.config import get_settings
+from macro_regime_trader.config import Settings, get_settings
 from macro_regime_trader.core.risk_manager import RiskManager
 from macro_regime_trader.types import Regime, RiskDecision, Signal
 
@@ -152,3 +152,76 @@ def test_manager_without_check_existing_lock_ignores_stray_file(tmp_path):
 
     assert decision.approved is True
     assert decision.locked is False
+
+
+def test_lock_file_defaults_to_the_data_cache_directory(tmp_path):
+    """Not the CWD: a backtest run from anywhere used to litter that directory."""
+    settings = Settings(data_cache_dir=str(tmp_path / "cache"))
+    manager = RiskManager(settings)
+    assert manager.lock_file_path == tmp_path / "cache" / settings.lock_file_path
+
+
+def test_persist_lock_false_locks_in_memory_without_writing_a_file(tmp_path):
+    """Simulation must still honour the kill switch, just not leave a file behind."""
+    settings = Settings(kill_switch_drawdown_pct=0.10)
+    manager = RiskManager(settings, base_dir=tmp_path, persist_lock=False)
+    signal = make_signal(1.0)
+
+    manager.validate(signal, current_equity=100_000.0)
+    decision = manager.validate(signal, current_equity=80_000.0)
+
+    assert decision.locked
+    assert decision.reason == "kill_switch_triggered"
+    assert not (tmp_path / settings.lock_file_path).exists()
+    # Still permanently vetoed for the rest of the run.
+    assert not manager.validate(signal, current_equity=100_000.0).approved
+
+
+def test_backtest_does_not_write_a_lock_file(tmp_path, monkeypatch):
+    """A backtest that trips the kill switch must not drop a file into the CWD."""
+    import numpy as np
+    import pandas as pd
+
+    from macro_regime_trader.backtest.engine import run_backtest
+
+    monkeypatch.chdir(tmp_path)
+    n = 400
+    index = pd.date_range("2020-01-01", periods=n, freq="B")
+    # Rise, then a relentless grind down. Each bar loses less than the circuit
+    # breaker threshold so the breaker cannot rescue the book, but the cumulative
+    # decline blows through the kill switch.
+    close = np.concatenate(
+        [100 * np.cumprod(np.full(200, 1.004)), 100 * 1.004**200 * np.cumprod(np.full(200, 0.985))]
+    )
+    ohlcv = pd.DataFrame(
+        {
+            "open": close,
+            "high": close * 1.005,
+            "low": close * 0.995,
+            "close": close,
+            "volume": np.full(n, 2_000_000.0),
+        },
+        index=index,
+    )
+    settings = Settings(
+        data_cache_dir=str(tmp_path / "cache"),
+        # Low enough that this decline definitely trips it, so the assertion
+        # below is not vacuous.
+        kill_switch_drawdown_pct=0.15,
+        ema_fast=5,
+        ema_slow=10,
+        donchian_window=10,
+        atr_window=5,
+    )
+
+    result = run_backtest(ohlcv, settings)
+
+    # Confirm the kill switch really fired: drawdown passed the threshold and
+    # the book is permanently flat afterwards.
+    drawdown = result.equity_curve / result.equity_curve.cummax() - 1.0
+    assert drawdown.min() < -settings.kill_switch_drawdown_pct
+    tripped_at = int(np.argmax(drawdown.to_numpy() < -settings.kill_switch_drawdown_pct))
+    assert (result.exposure.iloc[tripped_at + 1 :] == 0.0).all()
+
+    assert not (tmp_path / settings.lock_file_path).exists()
+    assert not (tmp_path / "cache" / settings.lock_file_path).exists()
