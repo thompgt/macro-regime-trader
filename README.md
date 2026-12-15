@@ -411,8 +411,8 @@ ruff format . && ruff check .
 mypy src
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, format-check, type-check, and
-tests on Python 3.11/3.12 for every push and PR.
+CI (`.github/workflows/ci.yml`) runs `ruff check` and tests on Python
+3.11/3.12 for every pull request.
 
 See `workplan.md` for the build milestone history and `CLAUDE.md` for the
 working conventions (commit frequently, keep contracts in `types.py`, etc.)
