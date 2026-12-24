@@ -161,7 +161,12 @@ compute Sharpe/drawdown/win-rate and compare against buy-and-hold and a
 
 All market data comes from Yahoo Finance via `yfinance`
 (`data/yfinance_provider.py`), cached to local parquet so repeat backtests
-don't re-hit the network. Every numeric threshold (EMA windows, risk limits,
+don't re-hit the network. Requests with an explicit `--end` are cached forever
+(the window is fully determined); requests without one are scoped to the fetch
+date, so a same-day rerun is a cache hit and the next day refetches. The key
+used to be the literal string `latest`, which froze the first fetch permanently
+and made a months-stale cache indistinguishable from a fresh one. Every numeric
+threshold (EMA windows, risk limits,
 slippage, starting balance, walk-forward window sizes, ...) is centralized in
 `config.py` and overridable via environment variables or a `.env` file — see
 `.env.example`.

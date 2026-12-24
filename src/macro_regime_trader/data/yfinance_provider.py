@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -29,24 +30,38 @@ class YFinanceProvider:
     -----------------
     ``get_ohlcv`` derives a deterministic cache file path from the
     ``(ticker, start, end, interval)`` arguments:
-    ``{cache_dir}/{ticker}_{start}_{end or 'latest'}_{interval}.parquet``.
+    ``{cache_dir}/{ticker}_{start}_{end}_{interval}.parquet``.
 
     If that file already exists it is loaded from disk and returned directly,
     with *no* network call made. Otherwise the injected ``downloader`` is
     invoked, the result is normalized to the required OHLCV schema, written
     to that cache path (creating ``cache_dir`` if necessary), and returned.
+
+    **Unbounded requests expire daily.** When ``end is None`` the request means
+    "everything up to now", and "now" moves. The key used to be the literal
+    string ``latest``, which made the first fetch permanent: every later run
+    returned the same frozen frame, no matter how many new bars existed, and a
+    months-stale cache was indistinguishable from a fresh one. The key now
+    carries the fetch date (``latest-2026-08-10``), so a same-day rerun is a
+    cache hit and the next day refetches. Yesterday's file is left in place
+    rather than overwritten, so an old run stays reproducible from its own
+    snapshot.
     """
 
     def __init__(
         self,
         cache_dir: str | os.PathLike[str] | None = None,
         downloader: Downloader | None = None,
+        today: Callable[[], date] | None = None,
     ) -> None:
         self.cache_dir = Path(cache_dir if cache_dir is not None else get_settings().data_cache_dir)
         self._downloader: Downloader = downloader if downloader is not None else yf.download
+        self._today: Callable[[], date] = today if today is not None else date.today
 
     def _cache_path(self, ticker: str, start: str, end: str | None, interval: str) -> Path:
-        end_part = end if end is not None else "latest"
+        # An explicit end date fully determines the window, so the key is stable
+        # forever. An unbounded end does not, so it is scoped to the fetch date.
+        end_part = end if end is not None else f"latest-{self._today().isoformat()}"
         filename = f"{ticker}_{start}_{end_part}_{interval}.parquet"
         return self.cache_dir / filename
 

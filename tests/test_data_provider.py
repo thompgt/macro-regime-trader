@@ -7,6 +7,8 @@ yfinance's real output (including its MultiIndex-columns variant).
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -96,3 +98,56 @@ def test_multiindex_columns_are_flattened_and_normalized(tmp_path):
     assert result.index.is_monotonic_increasing
     assert result.loc["2024-01-01", "close"] == 99.5
     assert result.loc["2024-01-03", "close"] == 101.5
+
+
+# -- Cache freshness ------------------------------------------------------
+
+
+def test_unbounded_request_refetches_on_a_new_day(tmp_path):
+    """`end=None` means "up to now", and "now" moves.
+
+    The cache key used to be the literal string "latest", which made the first
+    fetch permanent: every later run returned the same frozen frame no matter
+    how many new bars existed, and a months-stale cache looked exactly like a
+    fresh one.
+    """
+    calls = []
+    today = {"value": date(2026, 8, 10)}
+
+    def downloader(ticker, **kwargs):
+        calls.append(kwargs)
+        return _simple_frame()
+
+    provider = YFinanceProvider(
+        cache_dir=tmp_path, downloader=downloader, today=lambda: today["value"]
+    )
+
+    provider.get_ohlcv("SPY", start="2020-01-01")
+    provider.get_ohlcv("SPY", start="2020-01-01")
+    assert len(calls) == 1  # same day -> cache hit
+
+    today["value"] = date(2026, 8, 11)
+    provider.get_ohlcv("SPY", start="2020-01-01")
+    assert len(calls) == 2  # new day -> refetch
+
+    # Yesterday's snapshot is kept, so an old run stays reproducible.
+    assert (tmp_path / "SPY_2020-01-01_latest-2026-08-10_1d.parquet").exists()
+    assert (tmp_path / "SPY_2020-01-01_latest-2026-08-11_1d.parquet").exists()
+
+
+def test_bounded_request_key_is_stable_across_days(tmp_path):
+    """An explicit end date fully determines the window, so it never expires."""
+    calls = []
+
+    def downloader(ticker, **kwargs):
+        calls.append(kwargs)
+        return _simple_frame()
+
+    for day in (date(2026, 8, 10), date(2026, 8, 30)):
+        provider = YFinanceProvider(
+            cache_dir=tmp_path, downloader=downloader, today=lambda d=day: d
+        )
+        provider.get_ohlcv("SPY", start="2020-01-01", end="2020-06-01")
+
+    assert len(calls) == 1
+    assert (tmp_path / "SPY_2020-01-01_2020-06-01_1d.parquet").exists()
