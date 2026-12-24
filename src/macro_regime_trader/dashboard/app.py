@@ -19,10 +19,14 @@ import pandas as pd
 import streamlit as st
 
 from macro_regime_trader.backtest.analytics import compute_metrics
-from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
-from macro_regime_trader.backtest.engine import BacktestResult, run_backtest_from
 from macro_regime_trader.config import get_settings
-from macro_regime_trader.data.yfinance_provider import YFinanceProvider
+from macro_regime_trader.reporting import (
+    build_equity_comparison,
+    drawdown_frame,
+    executed_trades,
+    fetch_and_run,
+    latest_regime,
+)
 
 REGIME_LABELS = {
     "sustained_bull": "Sustained Bull",
@@ -47,53 +51,6 @@ SERIES_COLORS = {
     "buy_and_hold": "#eb6834",
     "dma_crossover": "#1baf7a",
 }
-
-
-def fetch_and_run(
-    ticker: str,
-    start: str,
-    end: str | None,
-) -> tuple[pd.DataFrame, BacktestResult]:
-    """Fetch OHLCV data and run the backtest over an indicator-warmed window.
-
-    Extra history is fetched *before* ``start`` and used only to warm up
-    indicators, so the reported window compares a fully-warmed strategy against
-    a fully-invested benchmark. Without it the strategy is unclassified and flat
-    for its first ~100 bars and looks worse than it is.
-    """
-    settings = get_settings()
-    provider = YFinanceProvider(cache_dir=settings.data_cache_dir)
-
-    evaluation_start = pd.Timestamp(start)
-    fetch_start = evaluation_start - pd.Timedelta(days=settings.warmup_calendar_days)
-    ohlcv = provider.get_ohlcv(ticker, start=fetch_start.strftime("%Y-%m-%d"), end=end)
-    if ohlcv.empty:
-        return ohlcv, None  # type: ignore[return-value]
-
-    result = run_backtest_from(ohlcv, evaluation_start, settings)
-    # The *full* frame is returned, warmup bars included, because the benchmarks
-    # must be warmed on the same history the strategy was.
-    return ohlcv, result
-
-
-def build_equity_comparison(result: BacktestResult, ohlcv: pd.DataFrame, settings) -> pd.DataFrame:
-    """Combine strategy equity with benchmark curves into one DataFrame for charting.
-
-    ``ohlcv`` is the full warmup+evaluation frame; the benchmarks are simulated
-    across all of it and then sliced to the strategy's reported window, so the
-    200-DMA benchmark is not stranded in cash through a warmup the strategy got.
-    """
-    benchmarks = evaluate_benchmarks(ohlcv, result.equity_curve.index, settings)
-    return pd.DataFrame({"strategy": result.equity_curve, **benchmarks})
-
-
-def latest_regime(regimes: pd.Series) -> str | None:
-    """Return the most recent non-null regime label, or None if unavailable."""
-    valid = regimes.dropna()
-    if valid.empty:
-        return None
-    last = valid.iloc[-1]
-    return last.value if hasattr(last, "value") else str(last)
 
 
 def render_metrics(label: str, metrics: dict[str, float]) -> None:
@@ -135,11 +92,6 @@ def render_headline_metrics(strategy: dict[str, float], benchmark: dict[str, flo
     )
 
 
-def drawdown_frame(equity_comparison: pd.DataFrame) -> pd.DataFrame:
-    """Drawdown-from-running-peak for each equity curve."""
-    return equity_comparison.apply(lambda col: col / col.cummax() - 1.0)
-
-
 def metrics_table(rows: dict[str, dict[str, float]]) -> pd.DataFrame:
     """Side-by-side metrics for every model, as a readable table."""
     frame = pd.DataFrame(rows).T
@@ -152,11 +104,6 @@ def metrics_table(rows: dict[str, dict[str, float]]) -> pd.DataFrame:
             "win_rate": "Win rate",
         }
     ).round(4)
-
-
-def executed_trades(ledger: pd.DataFrame) -> pd.DataFrame:
-    """Actual fills, newest first. The ledger also has a ``hold`` row per idle bar."""
-    return ledger[ledger["side"] != "hold"].sort_values("timestamp", ascending=False)
 
 
 def main() -> None:
