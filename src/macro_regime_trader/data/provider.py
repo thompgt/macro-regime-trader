@@ -18,6 +18,6 @@ class DataProvider(Protocol):
         interval: str = "1d",
     ) -> pd.DataFrame:
         """Return an OHLCV DataFrame indexed by tz-naive DatetimeIndex, sorted ascending,
-        with float columns: open, high, low, close, volume.
+        with float columns: open, high, low, close, volume. Contains finished bars only.
         """
         ...

@@ -151,3 +151,77 @@ def test_bounded_request_key_is_stable_across_days(tmp_path):
 
     assert len(calls) == 1
     assert (tmp_path / "SPY_2020-01-01_2020-06-01_1d.parquet").exists()
+
+
+def test_window_that_has_not_ended_is_refetched_the_next_day(tmp_path):
+    """An end date of today or later is as open-ended as no end date at all."""
+    today = {"value": date(2026, 8, 10)}
+    downloader = FakeDownloader(_simple_frame)
+    provider = YFinanceProvider(
+        cache_dir=tmp_path, downloader=downloader, today=lambda: today["value"]
+    )
+
+    for end in ("2026-08-10", "2026-12-31"):
+        before = downloader.call_count
+        provider.get_ohlcv("SPY", start="2020-01-01", end=end)
+        provider.get_ohlcv("SPY", start="2020-01-01", end=end)
+        assert downloader.call_count == before + 1
+
+    today["value"] = date(2026, 8, 11)
+    before = downloader.call_count
+    provider.get_ohlcv("SPY", start="2020-01-01", end="2026-12-31")
+    assert downloader.call_count == before + 1
+
+
+# -- Input and data checks ------------------------------------------------
+
+
+def test_todays_unfinished_bar_is_excluded(tmp_path):
+    provider = YFinanceProvider(
+        cache_dir=tmp_path,
+        downloader=FakeDownloader(_simple_frame),
+        today=lambda: date(2024, 1, 3),
+    )
+    result = provider.get_ohlcv("SPY", start="2024-01-01")
+    assert result.index[-1] == pd.Timestamp("2024-01-02")
+
+
+@pytest.mark.parametrize("ticker", ["../../evil", "a/b", "a\\b", "", "..", "C:evil"])
+def test_ticker_that_could_leave_the_cache_folder_is_rejected(tmp_path, ticker):
+    downloader = FakeDownloader(_simple_frame)
+    provider = YFinanceProvider(cache_dir=tmp_path, downloader=downloader)
+    with pytest.raises(ValueError, match="ticker"):
+        provider.get_ohlcv(ticker, start="2024-01-01")
+    assert downloader.call_count == 0
+
+
+@pytest.mark.parametrize("ticker", ["^GSPC", "BTC-USD", "EURUSD=X", "BP.L", "0700.HK", "spy"])
+def test_real_ticker_formats_are_accepted(tmp_path, ticker):
+    provider = YFinanceProvider(cache_dir=tmp_path, downloader=FakeDownloader(_simple_frame))
+    assert len(provider.get_ohlcv(ticker, start="2024-01-01")) == 3
+
+
+@pytest.mark.parametrize("interval", ["1wk", "1mo", "1h"])
+def test_intervals_the_engine_cannot_annualize_are_rejected(tmp_path, interval):
+    provider = YFinanceProvider(cache_dir=tmp_path, downloader=FakeDownloader(_simple_frame))
+    with pytest.raises(ValueError, match="interval"):
+        provider.get_ohlcv("SPY", start="2024-01-01", interval=interval)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"), [("../x", None), ("2024-01-01", "soon"), ("2024-02-01", "2024-01-01")]
+)
+def test_bad_dates_are_rejected(tmp_path, start, end):
+    provider = YFinanceProvider(cache_dir=tmp_path, downloader=FakeDownloader(_simple_frame))
+    with pytest.raises(ValueError, match="start|end"):
+        provider.get_ohlcv("SPY", start=start, end=end)
+
+
+def test_bad_download_is_rejected_and_never_cached(tmp_path):
+    provider = YFinanceProvider(
+        cache_dir=tmp_path,
+        downloader=FakeDownloader(lambda: _simple_frame().replace({"Close": {100.5: np.nan}})),
+    )
+    with pytest.raises(ValueError, match="2024-01-02"):
+        provider.get_ohlcv("SPY", start="2024-01-01")
+    assert not list(tmp_path.glob("*.parquet"))

@@ -14,6 +14,7 @@ from macro_regime_trader.config import Settings, get_settings
 from macro_regime_trader.core.macro_engine import MacroRegimeEngine
 from macro_regime_trader.core.risk_manager import RiskManager
 from macro_regime_trader.core.strategies import StrategyManager
+from macro_regime_trader.data.validation import validate_ohlcv
 from macro_regime_trader.simulation.mock_broker import MockBroker
 
 # ``rebase`` moved to analytics (benchmarks need it too); re-exported here
@@ -46,6 +47,7 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
     lookahead, and it flatters stop-loss behaviour in particular.
     """
     settings = settings or get_settings()
+    validate_ohlcv(ohlcv)
 
     engine = MacroRegimeEngine(settings)
     strategy = StrategyManager(settings)
