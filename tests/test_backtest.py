@@ -170,6 +170,33 @@ def test_walk_forward_chaining_avoids_seam_discontinuities(wf_settings):
     assert chained.pct_change().abs().max() < naive.pct_change().abs().max()
 
 
+def test_walk_forward_keeps_the_return_into_each_window(wf_settings):
+    """Chaining must not lose the one-bar return that crosses each seam."""
+    ohlcv = _synthetic_ohlcv(400, seed=11)
+    results = run_walk_forward_backtest(ohlcv, wf_settings)
+    chained = chain_walk_forward_equity(results, wf_settings.starting_balance)
+
+    assert chained.iloc[0] == pytest.approx(wf_settings.starting_balance)
+    for result in results[1:]:
+        first_bar = result.equity_curve.index[0]
+        expected = result.equity_curve.iloc[0] / result.prior_equity - 1.0
+        assert chained.pct_change().loc[first_bar] == pytest.approx(expected)
+        assert expected != 0.0
+
+
+def test_walk_forward_starts_at_the_requested_date(wf_settings):
+    ohlcv = _synthetic_ohlcv(400, seed=11)
+    # A Saturday: the next bar is the first one that qualifies.
+    start = ohlcv.index[102] + pd.Timedelta(days=1)
+    assert start not in ohlcv.index
+    results = run_walk_forward_backtest(ohlcv, wf_settings, start)
+    assert results[0].equity_curve.index[0] == ohlcv.index[ohlcv.index >= start][0]
+
+    # Too little history before the date: begin once one train window exists.
+    late = run_walk_forward_backtest(ohlcv, wf_settings, ohlcv.index[10])
+    assert late[0].equity_curve.index[0] == ohlcv.index[wf_settings.train_window]
+
+
 def test_analytics_functions_on_known_equity_curve():
     equity = pd.Series([100.0, 110.0, 121.0, 108.9, 130.0])
     assert total_return(equity) == pytest.approx(0.30)
@@ -336,11 +363,24 @@ def test_circuit_breaker_halts_on_a_single_bar_crash(settings):
     )
     assert one_bar_loss > settings.circuit_breaker_drawdown_pct
 
-    # The crash bar itself is vetoed, and the halt runs for halt_steps more bars.
-    halted = result.exposure.iloc[CRASH_BAR : CRASH_BAR + settings.circuit_breaker_halt_steps]
+    # The loss is only known at the crash bar's close, so that bar is still held
+    # and the exit fills one bar later, at the next bar's price.
+    assert result.exposure.iloc[CRASH_BAR] > 0.5
+    exit_bar = CRASH_BAR + 1
+    halted = result.exposure.iloc[exit_bar : exit_bar + settings.circuit_breaker_halt_steps]
     assert (halted == 0.0).all()
     # ...then the book comes back on, since the trend was never broken.
-    assert result.exposure.iloc[CRASH_BAR + settings.circuit_breaker_halt_steps + 2] > 0.0
+    assert result.exposure.iloc[exit_bar + settings.circuit_breaker_halt_steps + 2] > 0.0
+
+
+def test_orders_do_not_depend_on_the_close_they_fill_at(settings):
+    """Changing one bar's price may change its fill, never whether it is held."""
+    calm = _one_bar_crash_ohlcv(crash_pct=0.0)
+    crash = _one_bar_crash_ohlcv(crash_pct=0.20)
+    settings = settings.model_copy(update={"rebalance_band": 0.0})
+
+    approved = [run_backtest(frame, settings).exposure.iloc[CRASH_BAR] for frame in (calm, crash)]
+    assert approved[0] == pytest.approx(approved[1], rel=1e-3)
 
 
 def test_circuit_breaker_does_not_fire_in_a_calm_market(settings):

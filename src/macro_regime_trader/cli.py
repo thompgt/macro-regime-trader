@@ -112,7 +112,7 @@ def backtest(
     click.echo(f"Loaded {len(ohlcv)} bars ({warmup_bars} used as warmup).\n")
 
     if walk_forward:
-        window_results = run_walk_forward_backtest(ohlcv, settings)
+        window_results = run_walk_forward_backtest(ohlcv, settings, evaluation_start)
         if not window_results:
             click.echo(
                 "Not enough bars for even one walk-forward window "
@@ -120,7 +120,8 @@ def backtest(
             )
             sys.exit(1)
         strategy_equity = chain_walk_forward_equity(window_results, settings.starting_balance)
-        click.echo(f"{len(window_results)} out-of-sample windows chained.\n")
+        first, last = strategy_equity.index[0].date(), strategy_equity.index[-1].date()
+        click.echo(f"{len(window_results)} out-of-sample windows chained, {first} to {last}.\n")
     else:
         result = run_backtest_from(ohlcv, evaluation_start, settings)
         strategy_equity = result.equity_curve
