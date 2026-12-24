@@ -287,6 +287,11 @@ otherwise. Use LLMs to explain results, not to predict them.
 
 ### 6.6 API
 
+> **Update, 2026-12-24.** The React dashboard in `web/` met the condition below, so
+> a small read-only API now exists: `GET /api/backtest` and `GET /api/health`. It
+> runs each backtest on request and stores nothing. Run IDs and persistence stay
+> in M4.
+
 Add a FastAPI service only when something besides the CLI and dashboard needs
 results. Minimum shape: `POST /v1/runs` returning a run ID, `GET /v1/runs/{id}`,
 `GET /v1/regimes/{ticker}` and `GET /health`. Validate tickers, cap date ranges,

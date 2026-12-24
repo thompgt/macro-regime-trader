@@ -75,6 +75,13 @@ engine with real market data and a live Jupyter demo. Update checkboxes as work 
 / -0.3372. Walk-forward over 51 out-of-sample windows: 4.0768 / 0.8808 / -0.2439
 versus 3.9411 / 0.8467 / -0.3372.
 
+## Phase 7 — Web dashboard
+- [x] `reporting.py` — display shaping shared by Streamlit and the API
+- [x] `api.py` + `mrt serve` — read-only JSON API, serves the built frontend
+- [x] `web/` — React, TypeScript, Vite, Tailwind, uPlot
+- [x] CI job: lint, test, type-check and build `web/`
+- [ ] Build `web/` in the Docker image, and decide whether to retire Streamlit
+
 ## Conventions
 - Commit after every module/file group lands; push immediately after each commit.
 - All modules import shared contracts from `macro_regime_trader.types` — do not redefine
