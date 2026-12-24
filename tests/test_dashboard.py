@@ -1,8 +1,7 @@
-"""Tests for the dashboard's pure helper functions.
+"""Tests for the dashboard: its pure helpers and one full page run.
 
-Only the data-shaping helpers are covered -- the Streamlit ``main()`` render
-path needs a script runner and a network fetch, so it stays out of the suite.
-These are the pieces that can silently produce a misleading chart.
+The data-shaping helpers are the pieces that can silently produce a misleading
+chart. The full page is also run once, on synthetic bars instead of a download.
 """
 
 from __future__ import annotations
@@ -10,10 +9,12 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from streamlit.testing.v1 import AppTest
 
 from macro_regime_trader.backtest.engine import BacktestResult
 from macro_regime_trader.config import Settings
 from macro_regime_trader.dashboard import app
+from macro_regime_trader.data.yfinance_provider import YFinanceProvider
 from macro_regime_trader.types import Regime
 
 
@@ -109,3 +110,38 @@ def test_latest_regime_ignores_trailing_warmup_nulls():
 def test_latest_regime_returns_none_when_never_classified():
     regimes = pd.Series([None, None], index=pd.date_range("2024-01-01", periods=2), dtype=object)
     assert app.latest_regime(regimes) is None
+
+
+def test_executed_trades_excludes_idle_bars():
+    ledger = pd.DataFrame(
+        {
+            "timestamp": pd.date_range("2024-01-01", periods=4),
+            "side": ["buy", "hold", "hold", "sell"],
+        }
+    )
+    assert app.executed_trades(ledger)["side"].tolist() == ["sell", "buy"]
+
+
+def test_page_renders_a_backtest(monkeypatch):
+    n = 1500
+    bars = _ohlcv(n).set_axis(pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n))
+    monkeypatch.setattr(YFinanceProvider, "get_ohlcv", lambda self, *a, **k: bars)
+
+    page = AppTest.from_file(app.__file__, default_timeout=60).run()
+    page.sidebar.button[0].click().run()
+
+    assert not page.exception
+    assert not page.error
+    assert [m.label for m in page.metric] == ["Total Return", "Sharpe", "Max Drawdown", "Win Rate"]
+
+
+def test_page_shows_bad_input_as_a_message(monkeypatch):
+    def reject(self, *args, **kwargs):
+        raise ValueError("No data returned for ticker='NOPE'")
+
+    monkeypatch.setattr(YFinanceProvider, "get_ohlcv", reject)
+    page = AppTest.from_file(app.__file__, default_timeout=60).run()
+    page.sidebar.button[0].click().run()
+
+    assert not page.exception
+    assert "NOPE" in page.error[0].value

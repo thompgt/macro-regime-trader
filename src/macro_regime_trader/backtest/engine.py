@@ -14,6 +14,7 @@ from macro_regime_trader.config import Settings, get_settings
 from macro_regime_trader.core.macro_engine import MacroRegimeEngine
 from macro_regime_trader.core.risk_manager import RiskManager
 from macro_regime_trader.core.strategies import StrategyManager
+from macro_regime_trader.data.validation import validate_ohlcv
 from macro_regime_trader.simulation.mock_broker import MockBroker
 
 # ``rebase`` moved to analytics (benchmarks need it too); re-exported here
@@ -35,6 +36,10 @@ class BacktestResult:
     regimes: pd.Series
     ledger: pd.DataFrame
     exposure: pd.Series
+    # Equity at the close before the first reported bar. A walk-forward window
+    # needs it to keep the return earned *into* its first bar. None means the
+    # first bar has no predecessor to earn a return from.
+    prior_equity: float | None = None
 
 
 def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> BacktestResult:
@@ -44,8 +49,13 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
     close of bar ``t - 1`` is what trades at the close of bar ``t``. Acting on
     the same close that produced the signal would be a (mild but real)
     lookahead, and it flatters stop-loss behaviour in particular.
+
+    The risk gate runs on the same clock. It judges the loss realized at the
+    close of bar ``t - 1`` and its verdict fills at bar ``t``, so a crash bar is
+    held to its close and the exit pays the next bar's price.
     """
     settings = settings or get_settings()
+    validate_ohlcv(ohlcv)
 
     engine = MacroRegimeEngine(settings)
     strategy = StrategyManager(settings)
@@ -65,31 +75,27 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
 
     exposures: list[float] = []
     cooldown_remaining = 0
-    previous_equity: float | None = None
+    # Account equity at the last two closes, the most recent one last. This is
+    # everything the risk gate may know when bar t's order is decided.
+    session_start_equity: float | None = None
+    session_end_equity: float | None = None
 
     for (timestamp, row), signal in zip(ohlcv.iterrows(), lagged_signals, strict=True):
         price = float(row["close"])
 
-        # The circuit breaker measures loss over one session against a baseline
-        # struck at the start of it. On a daily index a bar *is* a session, so
-        # the baseline is the equity carried in from the previous bar's close.
-        #
-        # This used to reset the baseline to `broker.total_equity(price)` -- the
-        # equity at *this* bar's close, i.e. the exact number risk.validate()
-        # then compared against -- whenever the bar date changed. On a daily
-        # index the date changes every bar, so the measured session drawdown was
-        # identically zero and the breaker was dead code: a synthetic 50%
-        # one-bar crash produced no halt, and neither did March 2020.
-        if previous_equity is not None:
-            risk.reset_session(previous_equity)
-
-        if signal is None:
+        if signal is None or session_end_equity is None:
             exposures.append(0.0)
             broker.step(timestamp, price, 0.0, None)
-            previous_equity = broker.total_equity(price)
+            session_end_equity = broker.total_equity(price)
             continue
 
-        decision = risk.validate(signal, current_equity=broker.total_equity(price))
+        # On a daily index a bar *is* a session, so the breaker compares the last
+        # close with the one before it. The two must stay distinct: passing the
+        # same equity as baseline and current value once made the measured loss
+        # identically zero and the breaker dead code.
+        if session_start_equity is not None:
+            risk.reset_session(session_start_equity)
+        decision = risk.validate(signal, current_equity=session_end_equity)
         exposure = decision.adjusted_exposure if decision.approved else 0.0
         stop = signal.stop_price if decision.approved else None
 
@@ -108,7 +114,7 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
         # was requested: the broker's no-trade band may have deferred the trade.
         equity_after = broker.total_equity(price)
         exposures.append(broker.position_qty * price / equity_after if equity_after else 0.0)
-        previous_equity = equity_after
+        session_start_equity, session_end_equity = session_end_equity, equity_after
 
     equity_curve = pd.Series(broker.equity_curve, index=ohlcv.index, name="strategy")
     return BacktestResult(
@@ -165,6 +171,10 @@ def chain_walk_forward_equity(results: list[BacktestResult], starting_balance: f
     seams -- the reported total return then reflects those discontinuities
     rather than the strategy. Compounding each window's *within-window* returns
     onto a running balance is the correct way to splice them.
+
+    The return *into* a window's first bar is part of that window too, so each
+    one is measured from its ``prior_equity``. Measuring from the first bar
+    instead would record a zero return there, once per window.
     """
     if not results:
         return pd.Series(dtype=float, name="strategy")
@@ -175,8 +185,8 @@ def chain_walk_forward_equity(results: list[BacktestResult], starting_balance: f
         curve = result.equity_curve
         if curve.empty:
             continue
-        # Within-window growth factors, rebased so the window starts at `level`.
-        segment = curve / curve.iloc[0] * level
+        base = result.prior_equity if result.prior_equity is not None else curve.iloc[0]
+        segment = curve / base * level
         segments.append(segment)
         level = float(segment.iloc[-1])
 
@@ -184,7 +194,8 @@ def chain_walk_forward_equity(results: list[BacktestResult], starting_balance: f
         return pd.Series(dtype=float, name="strategy")
 
     chained = pd.concat(segments).sort_index()
-    return chained[~chained.index.duplicated(keep="first")].rename("strategy")
+    chained = chained[~chained.index.duplicated(keep="first")]
+    return rebase(chained, starting_balance).rename("strategy")
 
 
 def walk_forward_windows(
@@ -223,10 +234,16 @@ def walk_forward_windows(
 
 
 def run_walk_forward_backtest(
-    ohlcv: pd.DataFrame, settings: Settings | None = None
+    ohlcv: pd.DataFrame,
+    settings: Settings | None = None,
+    evaluation_start: str | pd.Timestamp | None = None,
 ) -> list[BacktestResult]:
     """Run one independent backtest per walk-forward window, each warmed up on its
     own train segment and evaluated on its OOS test segment.
+
+    With ``evaluation_start``, the first test window begins at the first bar on
+    or after it, so nothing earlier is reported. If ``ohlcv`` holds less than one
+    train window before that date, reporting begins as soon as one is available.
     """
     settings = settings or get_settings()
 
@@ -246,6 +263,10 @@ def run_walk_forward_backtest(
             f"strategy than the full-sample run they are compared against."
         )
 
+    if evaluation_start is not None:
+        first_test_bar = int((ohlcv.index < pd.Timestamp(evaluation_start)).sum())
+        ohlcv = ohlcv.iloc[max(0, first_test_bar - settings.train_window) :]
+
     windows = walk_forward_windows(len(ohlcv), settings.train_window, settings.test_window)
 
     results = []
@@ -259,6 +280,7 @@ def run_walk_forward_backtest(
                 regimes=full_result.regimes.loc[oos_index],
                 ledger=full_result.ledger[full_result.ledger["timestamp"].isin(oos_index)],
                 exposure=full_result.exposure.loc[oos_index],
+                prior_equity=float(full_result.equity_curve.iloc[settings.train_window - 1]),
             )
         )
     return results

@@ -74,6 +74,10 @@ run on a schedule, maintain a persistent paper account, or serve an API.
 
 ### 2.4 Measured baseline
 
+These are the figures before the defect fixes. Afterwards the strategy returns
+2.51 with a Sharpe of 0.617, because risk exits no longer fill at the close that
+triggered them. Current results are in the README.
+
 SPY from 2015-01-01, default settings, data downloaded 2026-12-24:
 
 | Model | Total return | Sharpe | Max drawdown |
@@ -106,6 +110,11 @@ These figures were taken with the cache fix described in D3 present but uncommit
 ## 4. Weaknesses
 
 ### 4.1 Defects
+
+**Status 2026-12-24: D1 to D14 are fixed on `fix/prd-defects`.** The table keeps
+the original findings. Two details differ from the first proposal: a close outside
+the day's high-low range is a warning, because Yahoo publishes such bars for real
+FX and foreign listings, and weekly and monthly bars are refused, not supported.
 
 "Reproduced" means the behaviour was triggered during this review.
 
@@ -173,8 +182,8 @@ second. This is an assumption, and scale decisions below depend on it.
 - **R1** Derive periods per year from the interval. Until lookbacks support them,
   remove weekly and monthly choices rather than show wrong numbers.
 - **R2** Validate every frame at ingestion: unique ordered dates, positive finite
-  prices, `low <= open/close <= high`, and non-negative volume. Reject bad data
-  with a clear message; never fill it silently.
+  prices, and non-negative volume. Reject bad data with a clear message; never
+  fill it silently. Warn when open or close falls outside the high-low range.
 - **R3** Exclude unfinished bars, using the exchange calendar and time zone. Only
   cache a window permanently when its end date has passed.
 - **R4** Choose and document one risk-exit rule. Default: decide at the close,

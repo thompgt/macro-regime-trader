@@ -8,6 +8,7 @@ from pathlib import Path
 
 import click
 import pandas as pd
+from pydantic import ValidationError
 
 from macro_regime_trader.backtest.analytics import compute_metrics
 from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
@@ -22,7 +23,7 @@ from macro_regime_trader.backtest.uncertainty import (
     summarize_uncertainty,
 )
 from macro_regime_trader.config import get_settings
-from macro_regime_trader.data.yfinance_provider import YFinanceProvider
+from macro_regime_trader.data.yfinance_provider import SUPPORTED_INTERVALS, YFinanceProvider
 from macro_regime_trader.logging_config import configure_logging, get_logger
 
 logger = get_logger("cli")
@@ -65,7 +66,10 @@ def _format_uncertainty(
 @click.group()
 def main() -> None:
     """Macro Regime Trader command-line interface."""
-    settings = get_settings()
+    try:
+        settings = get_settings()
+    except ValidationError as exc:
+        raise click.ClickException(f"Invalid MRT_* configuration.\n{exc}") from exc
     configure_logging(settings.log_level)
 
 
@@ -73,7 +77,13 @@ def main() -> None:
 @click.option("--ticker", default="SPY", show_default=True, help="Ticker symbol to backtest.")
 @click.option("--start", default="2015-01-01", show_default=True, help="Start date (YYYY-MM-DD).")
 @click.option("--end", default=None, help="End date (YYYY-MM-DD). Defaults to latest available.")
-@click.option("--interval", default="1d", show_default=True, help="Bar interval.")
+@click.option(
+    "--interval",
+    default="1d",
+    show_default=True,
+    type=click.Choice(SUPPORTED_INTERVALS),
+    help="Bar interval. Lookbacks and annualization assume daily bars.",
+)
 @click.option(
     "--walk-forward/--full-sample",
     default=False,
@@ -94,6 +104,21 @@ def backtest(
     bootstrap: bool,
 ) -> None:
     """Fetch real market data and run the strategy against buy-and-hold and DMA benchmarks."""
+    try:
+        _run_backtest_command(ticker, start, end, interval, walk_forward, bootstrap)
+    except ValueError as exc:
+        # Bad input or bad data. The message says which; a traceback adds nothing.
+        raise click.ClickException(str(exc)) from exc
+
+
+def _run_backtest_command(
+    ticker: str,
+    start: str,
+    end: str | None,
+    interval: str,
+    walk_forward: bool,
+    bootstrap: bool,
+) -> None:
     settings = get_settings()
     provider = YFinanceProvider(cache_dir=settings.data_cache_dir)
 
@@ -112,7 +137,7 @@ def backtest(
     click.echo(f"Loaded {len(ohlcv)} bars ({warmup_bars} used as warmup).\n")
 
     if walk_forward:
-        window_results = run_walk_forward_backtest(ohlcv, settings)
+        window_results = run_walk_forward_backtest(ohlcv, settings, evaluation_start)
         if not window_results:
             click.echo(
                 "Not enough bars for even one walk-forward window "
@@ -120,7 +145,8 @@ def backtest(
             )
             sys.exit(1)
         strategy_equity = chain_walk_forward_equity(window_results, settings.starting_balance)
-        click.echo(f"{len(window_results)} out-of-sample windows chained.\n")
+        first, last = strategy_equity.index[0].date(), strategy_equity.index[-1].date()
+        click.echo(f"{len(window_results)} out-of-sample windows chained, {first} to {last}.\n")
     else:
         result = run_backtest_from(ohlcv, evaluation_start, settings)
         strategy_equity = result.equity_curve

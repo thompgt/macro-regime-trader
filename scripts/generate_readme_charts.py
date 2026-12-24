@@ -401,7 +401,7 @@ def chart_walkforward(
     fig.text(
         0.075,
         0.965,
-        "Out-of-sample holds up",
+        "Walk-forward matches the full sample",
         color=INK,
         fontsize=15,
         fontweight="600",
@@ -487,12 +487,12 @@ def main() -> None:
     )
 
     print("Running walk-forward ...")
-    windows = run_walk_forward_backtest(ohlcv, settings)
+    windows = run_walk_forward_backtest(ohlcv, settings, evaluation_start)
     walk_forward = chain_walk_forward_equity(windows, settings.starting_balance)
     wf_index = walk_forward.index
 
     # All three curves must span the same bars and be rebased at the same point,
-    # or the chart compares differently-dated runs. The walk-forward span starts
+    # or the chart compares differently-dated runs. The walk-forward span can end
     # earlier than the reported evaluation window, so run the full-sample
     # simulation over everything and slice it to the walk-forward index.
     full_sample_all = run_backtest(ohlcv, settings).equity_curve

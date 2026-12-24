@@ -53,7 +53,6 @@ def fetch_and_run(
     ticker: str,
     start: str,
     end: str | None,
-    interval: str,
 ) -> tuple[pd.DataFrame, BacktestResult]:
     """Fetch OHLCV data and run the backtest over an indicator-warmed window.
 
@@ -67,9 +66,7 @@ def fetch_and_run(
 
     evaluation_start = pd.Timestamp(start)
     fetch_start = evaluation_start - pd.Timedelta(days=settings.warmup_calendar_days)
-    ohlcv = provider.get_ohlcv(
-        ticker, start=fetch_start.strftime("%Y-%m-%d"), end=end, interval=interval
-    )
+    ohlcv = provider.get_ohlcv(ticker, start=fetch_start.strftime("%Y-%m-%d"), end=end)
     if ohlcv.empty:
         return ohlcv, None  # type: ignore[return-value]
 
@@ -157,6 +154,11 @@ def metrics_table(rows: dict[str, dict[str, float]]) -> pd.DataFrame:
     ).round(4)
 
 
+def executed_trades(ledger: pd.DataFrame) -> pd.DataFrame:
+    """Actual fills, newest first. The ledger also has a ``hold`` row per idle bar."""
+    return ledger[ledger["side"] != "hold"].sort_values("timestamp", ascending=False)
+
+
 def main() -> None:
     st.set_page_config(page_title="Macro Regime Trader", layout="wide")
 
@@ -176,7 +178,7 @@ def main() -> None:
         end_date = None
         if use_end_date:
             end_date = st.date_input("End date", value=dt.date.today())
-        interval = st.selectbox("Interval", options=["1d", "1wk", "1mo"], index=0)
+        st.caption("Uses daily bars, up to the last completed session.")
         run_clicked = st.button("Run Backtest", type="primary")
 
     if not run_clicked:
@@ -188,7 +190,7 @@ def main() -> None:
 
     try:
         with st.spinner(f"Fetching data for {ticker} and running backtest..."):
-            ohlcv, result = fetch_and_run(ticker, start_str, end_str, interval)
+            ohlcv, result = fetch_and_run(ticker, start_str, end_str)
             settings = get_settings()
             equity_comparison = build_equity_comparison(result, ohlcv, settings)
     except ValueError as exc:
@@ -212,12 +214,14 @@ def main() -> None:
         strategy_metrics["max_drawdown"] > bh_metrics["max_drawdown"],
     )
 
+    trades = executed_trades(result.ledger)
+
     st.subheader("Strategy vs. Buy & Hold")
     st.caption(
         f"Evaluated {len(result.equity_curve):,} bars, "
         f"{result.equity_curve.index[0].date()} to {result.equity_curve.index[-1].date()} - "
         f"mean exposure {result.exposure.mean():.2f}x, "
-        f"{int((result.ledger['side'] != 'hold').sum())} trades. "
+        f"{len(trades)} trades. "
         "Indicators were warmed on history before the start date, so both models "
         "are live from the first bar shown."
     )
@@ -256,7 +260,6 @@ def main() -> None:
                     "dma_crossover": dma_metrics,
                 }
             ),
-            use_container_width=True,
         )
 
     st.subheader("Regime")
@@ -285,20 +288,16 @@ def main() -> None:
                     "share_%": share.to_numpy(),
                 }
             ).set_index("regime"),
-            use_container_width=True,
         )
 
     st.subheader("Trade Log")
-    ledger = result.ledger
-    if ledger.empty:
+    if trades.empty:
         st.write("No trades were executed during this backtest.")
+    elif len(trades) > 25:
+        with st.expander(f"Show all {len(trades)} trades (most recent first)"):
+            st.dataframe(trades)
     else:
-        ledger_sorted = ledger.sort_values("timestamp", ascending=False)
-        if len(ledger_sorted) > 25:
-            with st.expander(f"Show all {len(ledger_sorted)} trades (most recent first)"):
-                st.dataframe(ledger_sorted, use_container_width=True)
-        else:
-            st.dataframe(ledger_sorted, use_container_width=True)
+        st.dataframe(trades)
 
 
 if __name__ == "__main__":
