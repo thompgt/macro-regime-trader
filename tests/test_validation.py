@@ -21,10 +21,14 @@ def test_clean_frame_passes():
     validate_ohlcv(_frame())
 
 
-def test_rounding_error_above_the_high_is_tolerated():
+@pytest.mark.parametrize(("close", "warns"), [(105.0, True), (101.0 * (1 + 1e-9), False)])
+def test_close_outside_the_range_warns_but_is_accepted(caplog, close, warns):
+    """Yahoo has such bars for real FX pairs; rounding error is not worth a warning."""
     frame = _frame()
-    frame["close"] = frame["high"] * (1 + 1e-9)
-    validate_ohlcv(frame)
+    frame.loc[frame.index[2], "close"] = close
+    with caplog.at_level("WARNING"):
+        validate_ohlcv(frame)
+    assert ("outside the high-low range" in caplog.text) is warns
 
 
 @pytest.mark.parametrize(
@@ -34,8 +38,6 @@ def test_rounding_error_above_the_high_is_tolerated():
         ("open", np.inf, "missing or non-finite"),
         ("low", 0.0, "not positive"),
         ("volume", -1.0, "negative volume"),
-        ("close", 105.0, "outside the high-low range"),
-        ("open", 90.0, "outside the high-low range"),
     ],
 )
 def test_bad_value_is_rejected_and_located(column, value, message):
