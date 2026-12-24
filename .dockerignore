@@ -14,3 +14,4 @@ notebooks/data_cache/
 build/
 dist/
 .env
+node_modules/
