@@ -414,6 +414,7 @@ mypy src
 CI (`.github/workflows/ci.yml`) runs `ruff check` and tests on Python
 3.11/3.12 for every pull request.
 
-See `workplan.md` for the build milestone history and `CLAUDE.md` for the
+See `docs/PRD.md` for the product requirements and roadmap,
+`workplan.md` for the build milestone history and `CLAUDE.md` for the
 working conventions (commit frequently, keep contracts in `types.py`, etc.)
 used while building this project with Claude Code.
