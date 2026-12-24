@@ -401,7 +401,7 @@ def chart_walkforward(
     fig.text(
         0.075,
         0.965,
-        "Out-of-sample holds up",
+        "Walk-forward matches the full sample",
         color=INK,
         fontsize=15,
         fontweight="600",
