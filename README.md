@@ -14,6 +14,9 @@ and no broker API keys are required.
 
 ![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![Regime Detection](https://img.shields.io/badge/Regime%20Detection-0B3D2E?style=for-the-badge)
 ![Backtesting](https://img.shields.io/badge/Backtesting-1F6FEB?style=for-the-badge)
 ![Risk Management](https://img.shields.io/badge/Risk%20Management-8B1E3F?style=for-the-badge)
@@ -77,8 +80,13 @@ pytest -q
 # Backtest a real ticker against buy-and-hold and a 200-DMA benchmark
 mrt backtest --ticker SPY --start 2015-01-01
 
-# Launch the interactive dashboard
+# Launch the Streamlit dashboard
 mrt dashboard
+
+# Or build and serve the React dashboard (needs Node 22+), at http://127.0.0.1:8000
+npm --prefix web ci
+npm --prefix web run build
+mrt serve
 
 # Or open the live walkthrough notebook
 jupyter notebook notebooks/demo.ipynb
@@ -368,10 +376,16 @@ Reproduce all of the above with `python scripts/generate_readme_charts.py`, or
 ```bash
 mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--walk-forward] [--no-bootstrap]
 mrt dashboard [--host 0.0.0.0] [--port 8501]
+mrt serve [--host 127.0.0.1] [--port 8000] [--web-dir web/dist]
 ```
 
 ## Dashboard & notebook
 
+- `mrt serve` serves the React dashboard in `web/` and the JSON API behind it
+  (`GET /api/backtest?ticker=SPY&start=2015-01-01[&end=...]`, interactive docs at
+  `/docs`). It shows the metrics, equity, drawdown, exposure and regime charts
+  with one shared crosshair, and the trade log. The API has no authentication, so
+  keep it on the local machine.
 - `mrt dashboard` launches a Streamlit app: current regime badge, overlaid
   equity curves (strategy vs. buy-and-hold vs. DMA crossover), and the trade
   ledger.
@@ -399,8 +413,11 @@ src/macro_regime_trader/
   core/                 # macro_engine, strategies, indicators, risk_manager
   simulation/           # mock_broker
   backtest/             # engine, analytics, benchmarks
+  reporting.py          # shapes a backtest for display, shared by both dashboards
+  api.py                # JSON API for the React dashboard
   dashboard/            # Streamlit app
   cli.py                # `mrt` entry point
+web/                    # React + TypeScript dashboard (Vite, Tailwind, uPlot)
 tests/                  # one test file per module, no network calls
 notebooks/demo.ipynb    # live, executable demo
 scripts/                # regenerate the README charts from a real run
@@ -411,13 +428,17 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 131 tests, no network required
+pytest -q               # 154 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```
 
+For the React dashboard, run `mrt serve` in one terminal and `npm run dev` in
+`web/` in another. Vite reloads on save and forwards `/api` to `mrt serve`.
+`npm run lint`, `npm test` and `npm run build` are the checks.
+
 CI (`.github/workflows/ci.yml`) runs `ruff check` and tests on Python
-3.11/3.12 for every pull request.
+3.11/3.12, and lints, tests and builds `web/`, for every pull request.
 
 See `docs/PRD.md` for the product requirements and roadmap,
 `workplan.md` for the build milestone history and `CLAUDE.md` for the

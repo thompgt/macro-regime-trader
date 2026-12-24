@@ -16,3 +16,6 @@ TRADING_LOCKED.json
 htmlcov/
 *.log
 .claude/scheduled_tasks.lock
+
+# Node
+node_modules/

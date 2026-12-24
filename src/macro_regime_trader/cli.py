@@ -1,4 +1,4 @@
-"""Command-line entry points: `mrt backtest`, `mrt dashboard`."""
+"""Command-line entry points: `mrt backtest`, `mrt dashboard`, `mrt serve`."""
 
 from __future__ import annotations
 
@@ -187,6 +187,27 @@ def dashboard(host: str, port: int) -> None:
         ],
         check=True,
     )
+
+
+@main.command()
+@click.option("--host", default="127.0.0.1", show_default=True, help="Address to bind to.")
+@click.option("--port", default=8000, show_default=True, help="Port to bind to.")
+@click.option(
+    "--web-dir",
+    default="web/dist",
+    show_default=True,
+    type=click.Path(path_type=Path),
+    help="Built frontend to serve. Without one, only the API is available.",
+)
+def serve(host: str, port: int, web_dir: Path) -> None:
+    """Serve the JSON API and, if it has been built, the web dashboard."""
+    import uvicorn
+
+    from macro_regime_trader.api import create_app
+
+    if not (web_dir / "index.html").is_file():
+        click.echo(f"No built frontend in {web_dir}; serving the API only.", err=True)
+    uvicorn.run(create_app(web_dir), host=host, port=port)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+/* Series colors are checked for colorblind separation on each surface. The dark
+   values are chosen separately, not derived from the light ones. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b);
+  --surface: light-dark(#ffffff, #191919);
+  --ink: light-dark(#191919, #efefef);
+  --muted: light-dark(#666666, #9c9c9c);
+  --grid: light-dark(#e7e7e7, #303030);
+  --axis: light-dark(#c2c2c2, #474747);
+  --good: light-dark(#006c10, #53c556);
+  --bad: light-dark(#b42324, #f08080);
+  --strategy: light-dark(#2a78d6, #338ced);
+  --buy-hold: light-dark(#eb6834, #e76624);
+  --dma: light-dark(#1baf7a, #00a888);
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-grid: var(--grid);
+  --color-axis: var(--axis);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-strategy: var(--strategy);
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+}
