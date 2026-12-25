@@ -95,16 +95,16 @@ jupyter notebook notebooks/demo.ipynb
 Example `mrt backtest` output:
 
 ```
-Fetching SPY 1d bars from 2013-07-30 (warmup) / 2015-01-01 (evaluated) to latest...
-Loaded 3372 bars (360 used as warmup).
+Fetching SPY from 2015-01-01 to latest, plus warmup...
+Loaded 3373 bars (360 used as warmup).
 
 Mean exposure: 1.13x
 
 model               total_return    sharpe_ratio    max_drawdown        win_rate
 --------------------------------------------------------------------------------
-strategy                  2.5062          0.6175         -0.2408          0.6015
-buy_and_hold              3.3531          0.6728         -0.3372          0.5450
-dma_crossover             1.4743          0.5267         -0.2276          0.6128
+strategy                  2.4938          0.6028         -0.2394          0.5999
+buy_and_hold              3.3874          0.6651         -0.3372          0.5452
+dma_crossover             1.4768          0.5106         -0.2241          0.6082
 ```
 
 ## How it works
@@ -167,13 +167,15 @@ out-of-sample windows. `backtest/analytics.py` and `backtest/benchmarks.py`
 compute Sharpe/drawdown/win-rate and compare against buy-and-hold and a
 200-day moving-average crossover.
 
-All market data comes from Yahoo Finance via `yfinance`
+Prices come from Yahoo Finance via `yfinance`
 (`data/yfinance_provider.py`), cached to local parquet so repeat backtests
 don't re-hit the network. A window that has already ended is cached forever; one
 that is still open (no `--end`, or an end date of today or later) is cached for
 the day and refetched the next. Today's unfinished bar is never used, and data
 with missing prices, duplicate dates or impossible values is rejected rather
-than simulated. Only daily bars are supported. Every numeric
+than simulated. Only daily bars are supported. Interest rates are
+the US Treasury's daily yields (`data/treasury.py`, no key needed). Each day's
+yields are published that evening, so a bar only sees those of earlier days. Every numeric
 threshold (EMA windows, risk limits,
 slippage, starting balance, walk-forward window sizes, ...) is centralized in
 `config.py` and overridable via environment variables or a `.env` file — see
@@ -183,7 +185,7 @@ slippage, starting balance, walk-forward window sizes, ...) is centralized in
 
 The charts and tables below are real output from a single run of
 `python scripts/generate_readme_charts.py` against SPY daily OHLCV pulled
-through `yfinance` (evaluated 2015-01-02 → 2026-12-23, 3,012 bars, 101 trades,
+through `yfinance` (evaluated 2015-01-02 → 2026-12-24, 3,013 bars, 101 trades,
 mean exposure 1.13x). Numbers shift slightly run-to-run as new bars arrive —
 this is one concrete snapshot, not a cherry-picked or fabricated result.
 
@@ -195,9 +197,9 @@ slippage and financing:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy | 2.5062 | 0.6175 | -0.2408 | 0.6015 |
-| buy_and_hold | 3.3531 | 0.6728 | -0.3372 | 0.5450 |
-| dma_crossover | 1.4743 | 0.5267 | -0.2276 | 0.6128 |
+| strategy | 2.4938 | 0.6028 | -0.2394 | 0.5999 |
+| buy_and_hold | 3.3874 | 0.6651 | -0.3372 | 0.5452 |
+| dma_crossover | 1.4768 | 0.5106 | -0.2241 | 0.6082 |
 
 All three models are warmed on the same pre-evaluation history and rebased to the
 same $100,000 at the first reported bar. That parity is deliberate and was not
@@ -209,10 +211,10 @@ calendar days of warmup by design. Correcting it moved the DMA benchmark from
 it little); the DMA's shortfall against buy-and-hold is real, not an artifact.
 
 Read that carefully: **the strategy trails buy-and-hold on both return and
-Sharpe.** It returns 2.51 against buy-and-hold's 3.35, with a Sharpe of 0.617
-against 0.673. The [bootstrap below](#how-much-of-this-is-noise) cannot tell
-that Sharpe gap from zero. What it does show is a drawdown about 10 percentage
-points shallower (-24% vs -34%).
+Sharpe.** It returns 2.49 against buy-and-hold's 3.39, with a Sharpe of 0.603
+against 0.665. Its worst drawdown was about 10 percentage points shallower (-24%
+vs -34%). The [bootstrap below](#how-much-of-this-is-noise) cannot tell either gap
+from zero.
 
 An earlier version of this README claimed a clear edge (3.46 vs 3.35 return,
 0.87 vs 0.81 Sharpe). Neither claim survived three corrections:
@@ -231,10 +233,15 @@ An earlier version of this README claimed a clear edge (3.46 vs 3.35 return,
   moved total return from 2.72 to 2.51 and Sharpe from 0.649 to 0.617.
 - **Sharpe used a zero risk-free rate while the strategy was credited 2%/yr on
   idle cash.** That books risk-free carry as alpha — and doubly so, since the
-  benchmarks got no such credit. Now one short rate (`cash_yield_rate`) is
+  benchmarks got no such credit. Now one short rate is
   credited to idle cash in *every* model and subtracted in *every* Sharpe.
   At the time, strategy Sharpe went 0.850 → 0.723, buy-and-hold 0.833 → 0.719: most of the
   apparent risk-adjusted edge was the accounting asymmetry, not the signal.
+
+The short rate is now the 3-month Treasury yield of each date, not a fixed 2%, and
+borrowing costs 3 points more than that. On the same bars it moved the strategy's
+return from 2.53 to 2.49 and its Sharpe from 0.621 to 0.603.
+`MRT_HISTORICAL_RATES=false` restores the fixed rates.
 
 The mechanism is worth being precise about. The *edge* such as it is comes from
 the regime gate's risk-adjusted return — unlevered it earns a better Sharpe than
@@ -285,43 +292,67 @@ fill a window) the result matches the full sample, and so does the conclusion:
 
 | model | total_return | sharpe_ratio | max_drawdown | win_rate |
 |---|---|---|---|---|
-| strategy_walk_forward | 2.5042 | 0.6171 | -0.2454 | 0.6005 |
-| buy_and_hold | 3.2604 | 0.6662 | -0.3372 | 0.5445 |
-| dma_crossover | 1.4720 | 0.5278 | -0.2276 | 0.6112 |
+| strategy_walk_forward | 2.4677 | 0.5997 | -0.2439 | 0.5989 |
+| buy_and_hold | 3.2604 | 0.6554 | -0.3372 | 0.5445 |
+| dma_crossover | 1.4722 | 0.5119 | -0.2241 | 0.6069 |
 
-Out of sample the strategy loses to buy-and-hold on **both** return (2.50 vs
-3.26) and Sharpe (0.617 vs 0.666). Only the drawdown advantage survives. Take
-that at face value: on this asset over this history, what this engine buys you is
-a shallower drawdown, paid for in return.
+Out of sample the strategy loses to buy-and-hold on **both** return (2.47 vs
+3.26) and Sharpe (0.600 vs 0.655). Its drawdown was shallower, paid for in return.
 
 ### How much of this is noise?
 
-All of the Sharpe gap, on the evidence available. `mrt backtest` prints a circular block
+All of it, on the evidence available. `mrt backtest` prints a circular block
 bootstrap (2,000 resamples, blocks of ~14 bars so volatility clustering
 survives) beside every headline number, and a **paired** Sharpe test — the same
 resampled blocks are drawn from the strategy and the benchmark, so what is
 bootstrapped is the *spread* between two correlated models rather than two
 independent noisy levels. Full sample:
 
-| model | total_return (95% CI) | sharpe_ratio (95% CI) |
-|---|---|---|
-| strategy | 2.5062 [0.2303, 8.4215] | 0.6175 [0.0655, 1.1729] |
-| buy_and_hold | 3.3531 [0.4077, 11.0702] | 0.6728 [0.1427, 1.2515] |
-| dma_crossover | 1.4743 [0.1111, 4.1475] | 0.5267 [−0.0295, 1.0721] |
+| model | total_return (95% CI) | sharpe_ratio (95% CI) | max_drawdown (95% CI) |
+|---|---|---|---|
+| strategy | 2.4938 [0.2062, 8.4848] | 0.6028 [0.0400, 1.1562] | −0.2394 [−0.4790, −0.1780] |
+| buy_and_hold | 3.3874 [0.4581, 11.3042] | 0.6651 [0.1448, 1.2561] | −0.3372 [−0.4909, −0.1760] |
+| dma_crossover | 1.4768 [0.1370, 4.1749] | 0.5106 [−0.0287, 1.0541] | −0.2241 [−0.4402, −0.1420] |
 
-| comparison | Sharpe difference (95% CI) | p |
-|---|---|---|
-| strategy − buy_and_hold, full sample | −0.0554 [−0.4679, +0.3527] | 0.80 |
-| strategy − buy_and_hold, walk-forward | −0.0490 [−0.4837, +0.3849] | 0.83 |
+| strategy − buy_and_hold | Sharpe (95% CI) | p | max drawdown (95% CI) |
+|---|---|---|---|
+| full sample | −0.0622 [−0.4731, +0.3508] | 0.77 | +0.098 [−0.162, +0.204] |
+| walk-forward | −0.0557 [−0.4883, +0.3740] | 0.80 | +0.093 [−0.156, +0.208] |
 
 The Sharpe difference is a small fraction of its own confidence interval. Twelve years
 of daily bars is simply not enough data to resolve a gap this size: the
 standard error of an annualized Sharpe on ~3,000 bars is roughly ±0.35, so
 nothing smaller than about half a Sharpe point could be distinguished here no
-matter how the strategy were built. **The correct reading of this project's
-headline is that the regime overlay is indistinguishable from buy-and-hold on
-risk-adjusted return, with a materially shallower drawdown.** The drawdown
-difference is the one claim the data supports.
+matter how the strategy were built.
+
+The drawdown difference is not established either. An earlier version of this
+README called it "the one claim the data supports", but that was before it had an
+interval. A maximum drawdown comes from one episode, here the crash of 2020, and
+reordering the same history gives the strategy anything from 16 points worse to 20
+points better. (Drawdown uses 63-bar blocks, because losses build up over months.)
+
+**The correct reading of this project's headline is that the regime overlay is
+indistinguishable from buy-and-hold on this history.** The best evidence for a
+shallower drawdown is that it recurs across assets, as the next section shows, but
+those assets fell in the same crashes and are not independent tests.
+
+### Ideas tested, and what happened
+
+Two changes were tested against rules written down beforehand in
+[`docs/research.md`](docs/research.md), over five tickers and two eras:
+
+- **Volatility forecast for sizing** (`MRT_VOLATILITY_MODEL=har`): a better forecast
+  than the 20-day measure on 5 of 5 tickers, but a higher Sharpe in only 4 of 10
+  ticker-eras. Forecasting volatility better did not make the strategy better.
+- **Yield curve as a macro input** (`MRT_USE_YIELD_CURVE=true`): a higher Sharpe in
+  6 of 10 ticker-eras, short of the 7 required.
+
+Both are off by default. Two things keep this honest. `mrt backtest` logs every
+configuration to `research/trials.jsonl`, which `mrt trials` lists with a count, since
+the best of many attempts looks good by luck. And five tickers (EWJ, EWC, EWZ, EWH and
+MDY) are a **locked holdout**: the CLI and dashboards refuse them, unless
+`--open-holdout "reason"` is given for a finished candidate. No candidate has got
+that far, so it is still unopened.
 
 ### Where this does *not* work
 
@@ -330,20 +361,20 @@ disjoint decades (2005-2015 and 2015-2026). To be clear about the direction of
 that check: several defaults *were* chosen by looking at SPY results on the
 reported sample (see `config.py`), and this grid is where that shows up — SPY is
 the asset the defaults were validated for. The full grid, so the failures are
-visible (evaluated through 2026-12-23):
+visible (evaluated through 2026-12-24):
 
 | era | ticker | return | vs B&H | Sharpe | vs B&H | max DD | vs B&H | wins |
 |---|---|---|---|---|---|---|---|---|
-| 2015-2026 | SPY | 2.506 | 3.353 | 0.617 | 0.673 | -0.241 | -0.337 | 1 |
-| 2015-2026 | QQQ | 4.601 | 6.182 | 0.743 | 0.764 | -0.306 | -0.351 | 1 |
-| 2015-2026 | IWM | 0.980 | 1.619 | 0.290 | 0.384 | -0.304 | -0.411 | 1 |
-| 2015-2026 | EFA | 1.023 | 1.329 | 0.326 | 0.381 | -0.258 | -0.342 | 1 |
-| 2015-2026 | EEM | 0.285 | 0.912 | 0.096 | 0.268 | -0.457 | -0.398 | 0 |
-| 2005-2015 | SPY | 1.159 | 1.092 | 0.441 | 0.367 | -0.326 | -0.552 | **3** |
-| 2005-2015 | QQQ | 2.780 | 1.821 | 0.713 | 0.501 | -0.301 | -0.534 | **3** |
-| 2005-2015 | IWM | 0.575 | 1.145 | 0.229 | 0.348 | -0.286 | -0.586 | 1 |
-| 2005-2015 | EFA | 1.090 | 0.519 | 0.392 | 0.212 | -0.295 | -0.610 | **3** |
-| 2005-2015 | EEM | 0.939 | 1.112 | 0.332 | 0.330 | -0.352 | -0.664 | 2 |
+| 2015-2026 | SPY | 2.494 | 3.387 | 0.603 | 0.665 | -0.239 | -0.337 | 1 |
+| 2015-2026 | QQQ | 4.626 | 6.220 | 0.735 | 0.757 | -0.305 | -0.351 | 1 |
+| 2015-2026 | IWM | 1.144 | 1.632 | 0.315 | 0.377 | -0.299 | -0.411 | 1 |
+| 2015-2026 | EFA | 1.010 | 1.349 | 0.309 | 0.374 | -0.263 | -0.342 | 1 |
+| 2015-2026 | EEM | 0.254 | 0.918 | 0.074 | 0.259 | -0.467 | -0.398 | 0 |
+| 2005-2015 | SPY | 1.146 | 1.092 | 0.472 | 0.394 | -0.332 | -0.552 | **3** |
+| 2005-2015 | QQQ | 2.818 | 1.821 | 0.749 | 0.527 | -0.306 | -0.534 | **3** |
+| 2005-2015 | IWM | 0.551 | 1.145 | 0.250 | 0.370 | -0.284 | -0.586 | 1 |
+| 2005-2015 | EFA | 1.041 | 0.519 | 0.410 | 0.234 | -0.301 | -0.610 | **3** |
+| 2005-2015 | EEM | 0.928 | 1.112 | 0.358 | 0.347 | -0.361 | -0.664 | 2 |
 
 Read that honestly rather than as "this beats the market":
 
@@ -365,8 +396,8 @@ bull market — a small number of genuinely *independent* regime cycles, whateve
 the bar count suggests. And the default configuration uses 1.5x gearing, so it is
 a higher-risk posture than buy-and-hold in absolute terms even where its realized
 drawdown was smaller; `MRT_BASE_LEVERAGE=1.0` gives the unlevered version, which
-on SPY earns a *better* Sharpe (0.72) and a shallower drawdown (-0.17) but returns
-2.06 against buy-and-hold's 3.35.
+on SPY earns a *better* Sharpe (0.71) and a shallower drawdown (-0.16) but returns
+2.07 against buy-and-hold's 3.39.
 
 Reproduce all of the above with `python scripts/generate_readme_charts.py`, or
 `mrt backtest --ticker SPY --start 2015-01-01 [--walk-forward]`.
@@ -374,7 +405,8 @@ Reproduce all of the above with `python scripts/generate_readme_charts.py`, or
 ## CLI
 
 ```bash
-mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--walk-forward] [--no-bootstrap]
+mrt backtest --ticker SPY --start 2015-01-01 [--end YYYY-MM-DD] [--walk-forward] [--no-bootstrap] [--open-holdout REASON]
+mrt trials
 mrt dashboard [--host 0.0.0.0] [--port 8501]
 mrt serve [--host 127.0.0.1] [--port 8000] [--web-dir web/dist]
 ```
@@ -409,10 +441,11 @@ docker run --rm --entrypoint mrt macro-regime-trader backtest --ticker SPY --sta
 src/macro_regime_trader/
   config.py            # centralized, env-overridable settings
   types.py             # shared Regime / Signal / RiskDecision / Fill contracts
-  data/                 # DataProvider protocol + real YFinanceProvider
-  core/                 # macro_engine, strategies, indicators, risk_manager
+  data/                 # DataProvider protocol, YFinanceProvider, Treasury yields
+  core/                 # macro_engine, strategies, indicators, volatility, risk_manager
   simulation/           # mock_broker
-  backtest/             # engine, analytics, benchmarks
+  backtest/             # engine, analytics, benchmarks, uncertainty
+  research.py           # trial log and locked holdout
   reporting.py          # shapes a backtest for display, shared by both dashboards
   api.py                # JSON API for the React dashboard
   dashboard/            # Streamlit app
@@ -420,7 +453,8 @@ src/macro_regime_trader/
 web/                    # React + TypeScript dashboard (Vite, Tailwind, uPlot)
 tests/                  # one test file per module, no network calls
 notebooks/demo.ipynb    # live, executable demo
-scripts/                # regenerate the README charts from a real run
+research/trials.jsonl   # every configuration tried
+scripts/                # regenerate the README charts, evaluate candidates
 images/                 # charts referenced from this README
 ```
 
@@ -428,7 +462,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 154 tests, no network required
+pytest -q               # 174 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

@@ -26,6 +26,18 @@ on. Run it with `python scripts/evaluate_candidates.py`.
   rules in at least 7 of the 10 ticker-eras, and then on at least 4 of the 5
   holdout tickers.
 
+**Result, 2026-12-25: passes as a forecast, not as the default.**
+
+| QLIKE error | SPY | QQQ | IWM | EFA | EEM |
+|---|---|---|---|---|---|
+| 20-day | 0.641 | 0.531 | 0.449 | 0.528 | 0.483 |
+| HAR | 0.445 | 0.377 | 0.336 | 0.421 | 0.369 |
+
+Its Sharpe was higher in 4 of 10 ticker-eras, against the 7 needed. The holdout was
+not opened. The position is only cut above the target and only traded when it has
+drifted by a quarter, so most of the better forecast never reaches the portfolio.
+That explanation is a guess and has not been tested.
+
 ## 2. Yield curve as a macro input
 
 - **Now:** no macro data is used, despite the name.
@@ -38,3 +50,15 @@ on. Run it with `python scripts/evaluate_candidates.py`.
 - **Known weakness:** there have been about three inversions since 2005, all
   shared by every ticker. Ten ticker-eras are far fewer than ten independent
   tests, so even a pass would be weak evidence.
+
+**Result, 2026-12-25: does not pass.** Its Sharpe was higher in 6 of 10 ticker-eras,
+against the 7 needed. The holdout was not opened.
+
+| Sharpe | SPY | QQQ | IWM | EFA | EEM |
+|---|---|---|---|---|---|
+| 2005-2014, default | 0.472 | 0.749 | 0.250 | 0.410 | 0.358 |
+| 2005-2014, HAR | 0.469 | 0.679 | 0.263 | 0.366 | 0.374 |
+| 2005-2014, yield curve | 0.483 | 0.771 | 0.287 | 0.416 | 0.303 |
+| 2015 on, default | 0.603 | 0.735 | 0.315 | 0.309 | 0.074 |
+| 2015 on, HAR | 0.584 | 0.761 | 0.279 | 0.337 | 0.067 |
+| 2015 on, yield curve | 0.612 | 0.629 | 0.283 | 0.428 | 0.068 |
