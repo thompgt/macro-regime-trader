@@ -10,6 +10,7 @@ import pytest
 
 from macro_regime_trader.backtest.benchmarks import dma_crossover_equity
 from macro_regime_trader.config import Settings
+from macro_regime_trader.core.strategies import StrategyManager
 from macro_regime_trader.data.treasury import TreasuryProvider, attach_treasury, cash_rates
 from macro_regime_trader.simulation.mock_broker import MockBroker
 
@@ -41,7 +42,6 @@ def test_a_bar_never_sees_the_curve_of_its_own_day(tmp_path):
     out = attach_treasury(_bars("2024-01-02", "2024-01-04", "2024-01-05", "2024-01-08"), provider)
     assert np.isnan(out["cash_rate"].iloc[0])
     assert out["cash_rate"].iloc[1:].tolist() == pytest.approx([0.052, 0.053, 0.054])
-    assert out["curve_slope"].iloc[-1] == pytest.approx(0.04 - 0.054)
 
 
 def test_a_long_gap_is_left_empty_and_uses_the_fixed_rate(tmp_path):
@@ -88,3 +88,27 @@ def test_benchmark_idle_cash_earns_the_rate_of_the_day():
     equity = dma_crossover_equity(bars, Settings())
     growth = equity.pct_change().dropna().tolist()
     assert growth == pytest.approx([0.0001, 0.0002])
+
+
+def test_an_inversion_is_remembered_for_a_year_and_drops_the_gearing(tmp_path):
+    days = pd.bdate_range("2020-01-01", "2023-12-29")
+    ten = np.where((days >= "2021-01-01") & (days < "2021-07-01"), 1.0, 3.0)
+
+    def download(year: int) -> str:
+        rows = [f"{d:%m/%d/%Y},2.0,{t}" for d, t in zip(days, ten, strict=True) if d.year == year]
+        return "\n".join(['Date,"3 Mo","10 Yr"', *rows]) if rows else CSV.splitlines()[0]
+
+    provider = TreasuryProvider(tmp_path, download, lambda: date(2025, 6, 1))
+    bars = _bars(*pd.bdate_range("2020-06-01", "2023-12-29").strftime("%Y-%m-%d"))
+    bars = bars.assign(open=100.0, high=101.0, low=99.0, volume=1.0)
+    out = attach_treasury(bars, provider)
+    inverted = out["curve_inverted"]
+    assert inverted[:"2021-02-01"].max() == 0
+    assert inverted["2021-04-01":"2022-07-01"].min() == 1
+    assert inverted["2022-12-01":].max() == 0
+
+    gearing = StrategyManager(Settings(use_yield_curve=True)).indicators(out)["gearing"]
+    assert gearing["2020-12-01"] == 1.5
+    assert gearing["2021-06-01"] == 1.0
+    with pytest.raises(ValueError, match="needs Treasury data"):
+        StrategyManager(Settings(use_yield_curve=True)).indicators(bars)

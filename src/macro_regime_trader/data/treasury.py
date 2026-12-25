@@ -26,6 +26,11 @@ logger = get_logger("data.treasury")
 FIRST_YEAR = 1990
 # A curve older than this is a gap in the data, not a holiday.
 _MAX_AGE = pd.Timedelta(days=10)
+# The curve counts as inverted when its average slope over a quarter is negative,
+# and as recently inverted for a year after that.
+_SLOPE_DAYS = 63
+_RECENT_DAYS = 252
+_HISTORY = timedelta(days=500)
 _URL = (
     "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
     "daily-treasury-rates.csv/{year}/all?type=daily_treasury_yield_curve"
@@ -102,16 +107,20 @@ class TreasuryProvider:
 
 
 def attach_treasury(ohlcv: pd.DataFrame, provider: TreasuryProvider) -> pd.DataFrame:
-    """Add ``cash_rate`` (3-month yield) and ``curve_slope`` (10-year minus 3-month).
+    """Add ``cash_rate`` (3-month yield) and ``curve_inverted`` (1.0 if it recently was).
+
+    The slope is the 10-year yield minus the 3-month yield.
 
     Each bar gets the latest curve from a day *before* it, never its own. Bars
     with none, such as those before 1990, are left empty.
     """
     first, last = ohlcv.index[0], ohlcv.index[-1]
-    yields = provider.get_yields((first - timedelta(days=15)).date(), last.date())
+    yields = provider.get_yields((first - _HISTORY).date(), last.date())
     out = ohlcv.copy()
     if yields.empty:
-        return out.assign(cash_rate=float("nan"), curve_slope=float("nan"))
+        return out.assign(cash_rate=float("nan"), curve_inverted=float("nan"))
+    slope = (yields["ten_year"] - yields["three_month"]).rolling(_SLOPE_DAYS).mean()
+    yields["inverted"] = (slope < 0).astype(float).rolling(_RECENT_DAYS, min_periods=1).max()
     known = pd.merge_asof(
         pd.DataFrame({"date": pd.DatetimeIndex(ohlcv.index).as_unit("ns")}),
         yields.set_index(pd.DatetimeIndex(yields.index, name="date").as_unit("ns")).reset_index(),
@@ -120,7 +129,7 @@ def attach_treasury(ohlcv: pd.DataFrame, provider: TreasuryProvider) -> pd.DataF
         tolerance=_MAX_AGE,
     )
     out["cash_rate"] = known["three_month"].to_numpy()
-    out["curve_slope"] = (known["ten_year"] - known["three_month"]).to_numpy()
+    out["curve_inverted"] = known["inverted"].to_numpy()
     return out
 
 
