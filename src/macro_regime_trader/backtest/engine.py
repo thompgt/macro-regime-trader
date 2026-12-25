@@ -14,6 +14,7 @@ from macro_regime_trader.config import Settings, get_settings
 from macro_regime_trader.core.macro_engine import MacroRegimeEngine
 from macro_regime_trader.core.risk_manager import RiskManager
 from macro_regime_trader.core.strategies import StrategyManager
+from macro_regime_trader.data.treasury import cash_rates
 from macro_regime_trader.data.validation import validate_ohlcv
 from macro_regime_trader.simulation.mock_broker import MockBroker
 
@@ -73,6 +74,7 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
     # bar i + 1 onward. Bar 0 therefore trades on no signal at all (flat).
     lagged_signals = [None, *signals[:-1]]
 
+    rates = cash_rates(ohlcv, settings)
     exposures: list[float] = []
     cooldown_remaining = 0
     # Account equity at the last two closes, the most recent one last. This is
@@ -80,12 +82,12 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
     session_start_equity: float | None = None
     session_end_equity: float | None = None
 
-    for (timestamp, row), signal in zip(ohlcv.iterrows(), lagged_signals, strict=True):
+    for (timestamp, row), signal, rate in zip(ohlcv.iterrows(), lagged_signals, rates, strict=True):
         price = float(row["close"])
 
         if signal is None or session_end_equity is None:
             exposures.append(0.0)
-            broker.step(timestamp, price, 0.0, None)
+            broker.step(timestamp, price, 0.0, None, rate)
             session_end_equity = broker.total_equity(price)
             continue
 
@@ -106,7 +108,7 @@ def run_backtest(ohlcv: pd.DataFrame, settings: Settings | None = None) -> Backt
             exposure = 0.0
             stop = None
 
-        fill = broker.step(timestamp, price, exposure, stop)
+        fill = broker.step(timestamp, price, exposure, stop, rate)
         if fill.reason == "stop_loss":
             cooldown_remaining = settings.reentry_cooldown_bars
 
