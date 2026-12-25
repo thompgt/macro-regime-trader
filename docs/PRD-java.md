@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft, for review |
+| Status | Phase 1 built on 2026-12-25; later phases not started |
 | Date | 2026-12-25 |
 | Code reviewed | `master` at `905c121`, with the app running locally |
 | Scope | Personal use on one machine. Paper trading only: no live orders, no investment advice |
@@ -10,7 +10,7 @@
 
 ## 1. Summary
 
-**There is no Java in this repository today.** The engine and API are Python, and
+**There was no Java in this repository when this was written.** The engine and API are Python, and
 the dashboard is React. This is therefore a port, not an upgrade, and the plan is:
 
 - **Java takes over what runs every day:** the engine, the API, the scheduled job
@@ -265,8 +265,8 @@ need no database, container or web framework.
 
 ## 11. Decisions for the owner
 
-1. **Location.** Recommended: a `java/` folder here, so parity tests and both engines
-   change together. A separate repository would be more visible as a Java project.
+1. **Location.** Decided 2026-12-25: a `java/` folder here, so parity tests and both
+   engines change together.
 2. **Python dashboard.** Recommended: retire Streamlit once phase 4 works, leaving one
    dashboard.
 3. **How far to go.** Recommended: commit to phases 1 to 3, then decide on the rest.
