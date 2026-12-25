@@ -451,6 +451,7 @@ src/macro_regime_trader/
   dashboard/            # Streamlit app
   cli.py                # `mrt` entry point
 web/                    # React + TypeScript dashboard (Vite, Tailwind, uPlot)
+java/                   # Java port of the engine, in progress (Gradle, JDK 25)
 tests/                  # one test file per module, no network calls
 notebooks/demo.ipynb    # live, executable demo
 research/trials.jsonl   # every configuration tried
@@ -462,7 +463,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 174 tests, no network required
+pytest -q               # 175 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```
@@ -471,12 +472,25 @@ For the React dashboard, run `mrt serve` in one terminal and `npm run dev` in
 `web/` in another. Vite reloads on save and forwards `/api` to `mrt serve`.
 `npm run lint`, `npm test` and `npm run build` are the checks.
 
+The Java engine in `java/` is an early port: so far the domain types and one
+indicator, checked against Python. Nothing in the app uses it yet. It needs any JDK
+that can run Gradle (17 or later); the build downloads JDK 25 itself.
+
+```bash
+cd java
+./gradlew build                                  # compile and test
+```
+
+Its tests compare against files that Python writes. After changing an indicator in
+Python, run `python scripts/export_java_reference.py`, then update Java to match.
+
 CI (`.github/workflows/ci.yml`) runs only lint and unit tests, for every
 pull request: `ruff check` and pytest on Python 3.11/3.12, and ESLint and Vitest
-for `web/`. It does not type-check or build `web/`, so run `npm run build` before
+for `web/`, and the Gradle build for `java/`. It does not type-check or build `web/`, so run `npm run build` before
 merging a change there.
 
 See `docs/PRD.md` for the product requirements and roadmap,
+`docs/PRD-java.md` for the Java port and its phases,
 `workplan.md` for the build milestone history and `CLAUDE.md` for the
 working conventions (commit frequently, keep contracts in `types.py`, etc.)
 used while building this project with Claude Code.
