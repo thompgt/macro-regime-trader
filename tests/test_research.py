@@ -46,6 +46,8 @@ def test_the_same_run_is_logged_once_and_a_new_setting_or_new_data_again():
     trials = read_trials(settings)
     assert len(trials) == 3
     assert count_configurations(trials) == 2
+    del trials[0]["settings"]["use_yield_curve"]
+    assert count_configurations(trials) == 2
     assert changed_settings(trials[-1]["settings"])["base_leverage"] == 1.2
 
 

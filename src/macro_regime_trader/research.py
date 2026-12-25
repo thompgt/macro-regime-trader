@@ -115,4 +115,5 @@ def read_trials(settings: Settings) -> list[dict]:
 
 
 def count_configurations(trials: list[dict]) -> int:
-    return len({json.dumps(t["settings"], sort_keys=True) for t in trials})
+    # A setting added after a trial was logged is missing from it, not different.
+    return len({json.dumps(changed_settings(t["settings"]), sort_keys=True) for t in trials})
