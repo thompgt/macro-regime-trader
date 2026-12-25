@@ -82,6 +82,13 @@ versus 3.9411 / 0.8467 / -0.3372.
 - [x] CI job: lint and unit-test `web/` (type-check and build are run locally)
 - [ ] Build `web/` in the Docker image, and decide whether to retire Streamlit
 
+## Phase 8 — Research quality
+- [x] `data/treasury.py`: each date's 3-month Treasury yield as the cash rate
+- [x] Confidence intervals for maximum drawdown
+- [x] `research.py`: locked holdout tickers, trial log, `mrt trials`
+- [x] HAR volatility forecast: better forecast, not a better strategy, off by default
+- [x] Yield curve rule: did not pass, off by default (`docs/research.md`)
+
 ## Conventions
 - Commit after every module/file group lands; push immediately after each commit.
 - All modules import shared contracts from `macro_regime_trader.types` — do not redefine

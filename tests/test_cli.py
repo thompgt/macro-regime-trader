@@ -73,3 +73,19 @@ def test_bad_configuration_is_an_error_message(monkeypatch):
     result = _run()
     assert result.exit_code == 1
     assert "slippage_pct" in result.output
+
+
+def test_a_run_is_logged_and_listed(bars):
+    assert _run("--start", "2019-06-03", "--no-bootstrap").exit_code == 0
+    listed = CliRunner().invoke(main, ["trials"])
+    assert "SPY" in listed.output
+    assert "1 configurations tried" in listed.output
+
+
+def test_a_held_out_ticker_needs_a_reason_which_is_logged(bars):
+    args = ("--ticker", "EWJ", "--start", "2019-06-03", "--no-bootstrap")
+    refused = _run(*args)
+    assert refused.exit_code == 1
+    assert "locked holdout" in refused.output
+    assert _run(*args, "--open-holdout", "final check").exit_code == 0
+    assert "HOLDOUT: final check" in CliRunner().invoke(main, ["trials"]).output

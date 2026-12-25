@@ -111,12 +111,17 @@ class MockBroker:
         price: float,
         approved_exposure: float,
         stop_price: float | None,
+        cash_rate: float | None = None,
     ) -> Fill:
-        """Advance the simulation by one bar and return the resulting Fill."""
+        """Advance the simulation by one bar and return the resulting Fill.
+
+        ``cash_rate`` is the annual rate idle cash earns on this bar, by default
+        ``Settings.cash_yield_rate``.
+        """
 
         # 0. Accrue one bar of financing on the balance carried in from the
         #    previous bar, before any trading changes it.
-        financing = self._accrue_financing()
+        financing = self._accrue_financing(cash_rate)
 
         fill: Fill | None = None
 
@@ -139,21 +144,21 @@ class MockBroker:
 
     # -- internals -------------------------------------------------------
 
-    def _accrue_financing(self) -> float:
+    def _accrue_financing(self, cash_rate: float | None = None) -> float:
         """Charge interest on borrowed cash, credit yield on idle cash.
 
         Returns the (signed) amount applied: negative is a cost. Without this,
         leverage would be free and any exposure above 1x would look strictly
-        better than it is.
+        better than it is. Borrowing costs a fixed margin over the cash rate.
         """
         days = self.settings.trading_days_per_year
         if days <= 0:
             return 0.0
 
+        rate = self.settings.cash_yield_rate if cash_rate is None else cash_rate
         if self._cash < 0.0:
-            amount = self._cash * self.settings.margin_interest_rate / days
-        else:
-            amount = self._cash * self.settings.cash_yield_rate / days
+            rate += self.settings.margin_interest_rate - self.settings.cash_yield_rate
+        amount = self._cash * rate / days
 
         self._cash += amount
         return amount

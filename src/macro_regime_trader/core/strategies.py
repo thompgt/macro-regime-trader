@@ -41,6 +41,7 @@ from macro_regime_trader.core.indicators import (
     donchian_channels,
     realized_volatility,
 )
+from macro_regime_trader.core.volatility import har_volatility
 from macro_regime_trader.types import Regime, Signal
 
 _REQUIRED_COLUMNS = ("open", "high", "low", "close", "volume")
@@ -90,8 +91,14 @@ class StrategyManager:
             ohlcv["close"], settings.realized_vol_window, settings.trading_days_per_year
         )
 
+        sizing_vol = realized_vol
+        if settings.volatility_model == "har":
+            sizing_vol = har_volatility(
+                ohlcv, settings.realized_vol_window, settings.trading_days_per_year
+            )
+
         # Guard against a zero/absent vol estimate producing an infinite scalar.
-        vol_scalar = settings.target_annual_vol / realized_vol.where(realized_vol > 0)
+        vol_scalar = settings.target_annual_vol / sizing_vol.where(sizing_vol > 0)
         if settings.vol_scalar_smoothing > 1:
             vol_scalar = vol_scalar.ewm(
                 span=settings.vol_scalar_smoothing, min_periods=1, adjust=False
@@ -103,8 +110,17 @@ class StrategyManager:
         # The level of risk is set by `base_leverage` instead.
         vol_scalar = vol_scalar.clip(upper=1.0)
 
+        gearing = pd.Series(settings.base_leverage, index=ohlcv.index)
+        if settings.use_yield_curve:
+            if "curve_inverted" not in ohlcv.columns:
+                raise ValueError(
+                    "use_yield_curve needs Treasury data: set MRT_HISTORICAL_RATES=true"
+                )
+            gearing = gearing.mask(ohlcv["curve_inverted"] > 0, min(settings.base_leverage, 1.0))
+
         return pd.DataFrame(
             {
+                "gearing": gearing,
                 "donchian_upper": upper,
                 "donchian_lower": lower,
                 "atr": atr,
@@ -122,6 +138,7 @@ class StrategyManager:
         close: float,
         donchian_upper: float,
         vol_scalar: float,
+        gearing: float,
     ) -> tuple[float, str]:
         """Regime base weight, de-risked by volatility, then geared.
 
@@ -142,7 +159,7 @@ class StrategyManager:
         # A missing vol estimate (warmup) falls back to unscaled sizing rather
         # than silently zeroing the position.
         scalar = float(vol_scalar) if pd.notna(vol_scalar) else 1.0
-        exposure = weight * scalar * self.settings.base_leverage
+        exposure = weight * scalar * gearing
         exposure = min(exposure, self.settings.max_leverage)
         return max(0.0, exposure), f"{reason} (vol_scalar={scalar:.2f})"
 
@@ -179,7 +196,7 @@ class StrategyManager:
         close = float(ohlcv["close"].iloc[-1])
 
         target, reason = self._target_exposure(
-            regime, close, row["donchian_upper"], row["vol_scalar"]
+            regime, close, row["donchian_upper"], row["vol_scalar"], row["gearing"]
         )
 
         stop_price: float | None = None
@@ -231,7 +248,7 @@ class StrategyManager:
             close_i = float(close.loc[idx])
 
             target, reason = self._target_exposure(
-                regime, close_i, row["donchian_upper"], row["vol_scalar"]
+                regime, close_i, row["donchian_upper"], row["vol_scalar"], row["gearing"]
             )
 
             stop_price: float | None = None

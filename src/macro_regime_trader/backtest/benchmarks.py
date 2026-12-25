@@ -6,6 +6,7 @@ import pandas as pd
 
 from macro_regime_trader.backtest.analytics import rebase
 from macro_regime_trader.config import Settings, get_settings
+from macro_regime_trader.data.treasury import cash_rates
 
 
 def buy_and_hold_equity(ohlcv: pd.DataFrame, settings: Settings | None = None) -> pd.Series:
@@ -21,7 +22,7 @@ def dma_crossover_equity(ohlcv: pd.DataFrame, settings: Settings | None = None) 
     Uses the prior bar's DMA/position (``.shift(1)``) to decide today's exposure,
     avoiding lookahead bias.
 
-    Idle cash earns ``cash_yield_rate``, exactly as it does inside the strategy's
+    Idle cash earns the cash rate, exactly as it does inside the strategy's
     own broker. Without this the benchmark is penalized for standing in cash
     while the strategy is paid for it, which shows up as alpha that is really
     just an accounting asymmetry -- and this benchmark stands in cash for a
@@ -31,16 +32,12 @@ def dma_crossover_equity(ohlcv: pd.DataFrame, settings: Settings | None = None) 
     close = ohlcv["close"]
     dma = close.rolling(settings.benchmark_dma_window).mean()
     invested = (close.shift(1) > dma.shift(1)).fillna(False)
-    daily_yield = (
-        settings.cash_yield_rate / settings.trading_days_per_year
-        if settings.trading_days_per_year > 0
-        else 0.0
-    )
+    daily_yields = cash_rates(ohlcv, settings) / settings.trading_days_per_year
 
     cash = settings.starting_balance
     position_qty = 0.0
     equity = []
-    for price, is_invested in zip(close, invested, strict=True):
+    for price, is_invested, daily_yield in zip(close, invested, daily_yields, strict=True):
         if cash > 0.0:
             cash *= 1.0 + daily_yield
         target_value = (cash + position_qty * price) * (1.0 if is_invested else 0.0)

@@ -4,10 +4,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from macro_regime_trader.backtest.analytics import compute_metrics
 from macro_regime_trader.backtest.uncertainty import (
     _circular_block_indices,
     default_block_size,
+    max_drawdown_of_returns,
     metric_confidence_interval,
+    paired_drawdown_interval,
     paired_sharpe_test,
     sharpe_of_returns,
     summarize_uncertainty,
@@ -154,7 +157,9 @@ def test_summarize_uncertainty_covers_every_curve_and_excludes_the_baseline(sett
     )
 
     assert set(intervals) == set(curves)
-    assert all(set(v) == {"total_return", "sharpe_ratio"} for v in intervals.values())
+    assert all(
+        set(v) == {"total_return", "sharpe_ratio", "max_drawdown"} for v in intervals.values()
+    )
     assert set(comparisons) == {"strategy", "dma_crossover"}
 
 
@@ -165,3 +170,27 @@ def test_degenerate_curves_do_not_raise(settings):
 
     interval = metric_confidence_interval(tiny, total_return_of_returns, n_resamples=50)
     assert np.isnan(interval.point)
+
+
+def test_max_drawdown_counts_a_fall_from_the_starting_balance():
+    assert max_drawdown_of_returns(np.array([-0.1, 0.05])) == pytest.approx(-0.1)
+    assert max_drawdown_of_returns(np.array([0.1, -0.5, 1.0])) == pytest.approx(-0.5)
+    rows = max_drawdown_of_returns(np.array([[-0.1, 0.05], [0.1, 0.1]]))
+    assert rows == pytest.approx([-0.1, 0.0])
+
+
+def test_paired_drawdown_is_positive_when_the_first_curve_falls_less():
+    returns = np.random.default_rng(3).normal(0.0003, 0.012, 1500)
+    calm, wild = _equity_from_returns(returns * 0.4), _equity_from_returns(returns)
+    result = paired_drawdown_interval(calm, wild, n_resamples=300)
+    assert 0 < result.low <= result.point
+    same = paired_drawdown_interval(wild, wild, n_resamples=100)
+    assert (same.point, same.low, same.high) == (0, 0, 0)
+
+
+def test_sharpe_uses_the_cash_rate_of_each_bar(settings):
+    returns = np.random.default_rng(4).normal(0.0005, 0.01, 400)
+    equity = _equity_from_returns(returns)
+    rate = pd.Series(np.linspace(0.0, 0.05, len(equity)), index=equity.index)
+    result = paired_sharpe_test(equity, equity, settings, cash_rate=rate, n_resamples=50)
+    assert result.sharpe_a == pytest.approx(compute_metrics(equity, settings, rate)["sharpe_ratio"])

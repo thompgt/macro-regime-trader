@@ -42,7 +42,7 @@ def total_return(equity_curve: pd.Series) -> float:
 def sharpe_ratio(
     equity_curve: pd.Series,
     periods_per_year: int = 252,
-    risk_free_rate: float = 0.0,
+    risk_free_rate: float | pd.Series = 0.0,
 ) -> float:
     """Annualized Sharpe ratio of ``equity_curve``, net of ``risk_free_rate``.
 
@@ -56,6 +56,8 @@ def sharpe_ratio(
     returns = periodic_returns(equity_curve)
     if len(returns) < 2:
         return 0.0
+    if isinstance(risk_free_rate, pd.Series):
+        risk_free_rate = risk_free_rate.reindex(returns.index)
     excess = returns - risk_free_rate / periods_per_year
     if excess.std(ddof=1) == 0:
         return 0.0
@@ -77,19 +79,26 @@ def win_rate(equity_curve: pd.Series) -> float:
     return float((returns > 0).mean())
 
 
-def compute_metrics(equity_curve: pd.Series, settings: Settings | None = None) -> dict[str, float]:
+def compute_metrics(
+    equity_curve: pd.Series,
+    settings: Settings | None = None,
+    cash_rate: pd.Series | None = None,
+) -> dict[str, float]:
     """Headline metrics for one equity curve, using the run's own rate assumptions.
 
-    ``cash_yield_rate`` doubles as the short-rate proxy: it is what the broker
+    The cash rate doubles as the short-rate proxy: it is what the broker
     credits on idle cash, what the benchmarks credit on their idle cash, and
-    what Sharpe subtracts. One number, applied identically everywhere, is the
-    only way the three models stay comparable.
+    what Sharpe subtracts. The same rate, applied identically everywhere, is the
+    only way the three models stay comparable. Pass the ``cash_rates`` of the
+    bars that were simulated; without them the fixed ``cash_yield_rate`` is used.
     """
     settings = settings or get_settings()
     return {
         "total_return": total_return(equity_curve),
         "sharpe_ratio": sharpe_ratio(
-            equity_curve, settings.trading_days_per_year, settings.cash_yield_rate
+            equity_curve,
+            settings.trading_days_per_year,
+            settings.cash_yield_rate if cash_rate is None else cash_rate,
         ),
         "max_drawdown": max_drawdown(equity_curve),
         "win_rate": win_rate(equity_curve),

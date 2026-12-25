@@ -10,7 +10,19 @@ import pandas as pd
 from macro_regime_trader.backtest.benchmarks import evaluate_benchmarks
 from macro_regime_trader.backtest.engine import BacktestResult, run_backtest_from
 from macro_regime_trader.config import Settings, get_settings
+from macro_regime_trader.data.treasury import TreasuryProvider, attach_treasury
 from macro_regime_trader.data.yfinance_provider import YFinanceProvider
+from macro_regime_trader.research import check_holdout
+
+
+def load_bars(ticker: str, start: str, end: str | None, settings: Settings) -> pd.DataFrame:
+    """Bars from far enough before ``start`` to warm up the indicators, with Treasury yields."""
+    fetch_start = pd.Timestamp(start) - pd.Timedelta(days=settings.warmup_calendar_days)
+    provider = YFinanceProvider(cache_dir=settings.data_cache_dir)
+    ohlcv = provider.get_ohlcv(ticker, start=fetch_start.strftime("%Y-%m-%d"), end=end)
+    if settings.historical_rates and not ohlcv.empty:
+        ohlcv = attach_treasury(ohlcv, TreasuryProvider(settings.data_cache_dir))
+    return ohlcv
 
 
 def fetch_and_run(
@@ -26,15 +38,12 @@ def fetch_and_run(
     for its first ~100 bars and looks worse than it is.
     """
     settings = get_settings()
-    provider = YFinanceProvider(cache_dir=settings.data_cache_dir)
-
-    evaluation_start = pd.Timestamp(start)
-    fetch_start = evaluation_start - pd.Timedelta(days=settings.warmup_calendar_days)
-    ohlcv = provider.get_ohlcv(ticker, start=fetch_start.strftime("%Y-%m-%d"), end=end)
+    check_holdout(ticker, settings)
+    ohlcv = load_bars(ticker, start, end, settings)
     if ohlcv.empty:
         return ohlcv, None  # type: ignore[return-value]
 
-    result = run_backtest_from(ohlcv, evaluation_start, settings)
+    result = run_backtest_from(ohlcv, pd.Timestamp(start), settings)
     # The *full* frame is returned, warmup bars included, because the benchmarks
     # must be warmed on the same history the strategy was.
     return ohlcv, result

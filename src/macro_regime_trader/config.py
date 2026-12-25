@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # alpha: it is credited on idle cash in the broker, credited on idle cash in
     # the benchmarks, and subtracted as the risk-free rate in Sharpe.
     cash_yield_rate: float = Field(default=0.02, gt=-1, le=1)
+    # Use the 3-month Treasury yield of each date as that rate instead of the fixed
+    # one, with borrowing costing the same margin above it as the two rates above
+    # differ by. The fixed rate remains for bars with no yield (before 1990).
+    historical_rates: bool = True
     trading_days_per_year: int = Field(default=252, ge=1)
 
     # Regime engine
@@ -65,6 +69,12 @@ class Settings(BaseSettings):
     # Volatility targeting: exposure scales as target_vol / realized_vol so the
     # strategy carries roughly constant risk instead of constant notional.
     target_annual_vol: float = Field(default=0.16, gt=0)
+    # What sizing measures volatility with: "trailing" is the last
+    # realized_vol_window days, "har" a forecast. See docs/research.md.
+    volatility_model: Literal["trailing", "har"] = "trailing"
+    # Drop the gearing while the yield curve has been inverted within the past
+    # year. Needs historical_rates. See docs/research.md.
+    use_yield_curve: bool = False
     max_leverage: float = Field(default=1.6, gt=0)
     # Gearing applied to the risk-on book. The regime gate earns a materially
     # better Sharpe than buy-and-hold but at lower volatility, so unlevered it
@@ -102,6 +112,11 @@ class Settings(BaseSettings):
     # understates the strategy for reasons that have nothing to do with its
     # signal. ~500 calendar days covers trend_window=200 trading bars.
     warmup_calendar_days: int = Field(default=520, ge=0)
+    # Tickers nothing may be tuned on, so that a finished candidate has somewhere
+    # unseen to be tested. See research.py.
+    holdout_tickers: tuple[str, ...] = ("EWJ", "EWC", "EWZ", "EWH", "MDY")
+    # Every configuration evaluated with `mrt backtest`, one JSON object per line.
+    trial_log_path: str = "research/trials.jsonl"
     # Toggle for the ATR trailing stop. Off by default: the regime gate, the
     # volatility de-risk scalar, the circuit breaker and the kill switch already
     # cover downside, and stacking a ratchet-only trailing stop on top of them

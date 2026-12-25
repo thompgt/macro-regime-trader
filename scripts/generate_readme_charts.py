@@ -40,7 +40,9 @@ from macro_regime_trader.backtest.engine import (
     run_walk_forward_backtest,
 )
 from macro_regime_trader.config import get_settings
-from macro_regime_trader.data.yfinance_provider import YFinanceProvider
+from macro_regime_trader.data.treasury import cash_rates
+from macro_regime_trader.reporting import load_bars
+from macro_regime_trader.research import check_holdout
 
 SURFACE = "#fcfcfb"
 INK = "#0b0b0b"
@@ -450,14 +452,10 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = get_settings()
-    provider = YFinanceProvider(cache_dir=settings.data_cache_dir)
-
+    check_holdout(args.ticker, settings)
     evaluation_start = pd.Timestamp(args.start)
-    fetch_start = evaluation_start - pd.Timedelta(days=settings.warmup_calendar_days)
-    print(f"Fetching {args.ticker} from {fetch_start.date()} (warmup) ...")
-    ohlcv = provider.get_ohlcv(
-        args.ticker, start=fetch_start.strftime("%Y-%m-%d"), end=args.end, interval="1d"
-    )
+    ohlcv = load_bars(args.ticker, args.start, args.end, settings)
+    rates = cash_rates(ohlcv, settings)
 
     result = run_backtest_from(ohlcv, evaluation_start, settings)
     index = result.equity_curve.index
@@ -469,7 +467,9 @@ def main() -> None:
         {"strategy": result.equity_curve, **evaluate_benchmarks(ohlcv, index, settings)}
     )
 
-    rows = {name: compute_metrics(curves[name].dropna()) for name in curves.columns}
+    rows = {
+        name: compute_metrics(curves[name].dropna(), settings, rates) for name in curves.columns
+    }
 
     IMAGES_DIR.mkdir(exist_ok=True)
     meta = {
@@ -504,8 +504,10 @@ def main() -> None:
         IMAGES_DIR / "walkforward_vs_fullsample.png",
     )
 
-    wf_rows = {"strategy_walk_forward": compute_metrics(walk_forward)}
-    wf_rows.update({name: compute_metrics(curve) for name, curve in wf_benchmarks.items()})
+    wf_rows = {"strategy_walk_forward": compute_metrics(walk_forward, settings, rates)}
+    wf_rows.update(
+        {name: compute_metrics(curve, settings, rates) for name, curve in wf_benchmarks.items()}
+    )
 
     print(f"\nEvaluated {len(index)} bars: {meta['start']} -> {meta['end']}")
     print(f"Mean exposure: {result.exposure.mean():.2f}x")

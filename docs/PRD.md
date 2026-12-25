@@ -137,14 +137,18 @@ FX and foreign listings, and weekly and monthly bars are refused, not supported.
 
 ### 4.2 Product and research gaps
 
-- **No macro inputs**, despite the name.
+- ~~**No macro inputs**, despite the name.~~ Tested 2026-12-25: a yield curve rule is
+  available but off, as it did not pass. See `docs/research.md`.
 - **The four regimes barely affect sizing.** Three share weight 1.0 and only
   structural bear differs. Compressed liquidity covered 0.8% of bars.
-- **Selection bias.** Defaults were tuned with results from the reported SPY
+- (Since 2026-12-25 there is a locked holdout and a trial log.)
+  **Selection bias.** Defaults were tuned with results from the reported SPY
   history. There is no untouched holdout or record of attempted configurations.
-- **A fixed 2% cash rate and 5% margin rate** are applied across periods with
+- (Fixed 2026-12-25: rates are now the 3-month Treasury yield of each date.)
+  **A fixed 2% cash rate and 5% margin rate** are applied across periods with
   very different interest rates, which affects both returns and Sharpe.
-- **Drawdown has no confidence interval**, although it is the main claimed benefit.
+- ~~**Drawdown has no confidence interval**, although it is the main claimed benefit.~~
+  Added 2026-12-25: on SPY the benefit cannot be told from zero.
 - **Gearing worsens Sharpe** in the baseline above (0.652 against 0.714).
 
 ### 4.3 Engineering gaps
