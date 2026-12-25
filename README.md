@@ -437,8 +437,10 @@ For the React dashboard, run `mrt serve` in one terminal and `npm run dev` in
 `web/` in another. Vite reloads on save and forwards `/api` to `mrt serve`.
 `npm run lint`, `npm test` and `npm run build` are the checks.
 
-CI (`.github/workflows/ci.yml`) runs `ruff check` and tests on Python
-3.11/3.12, and lints, tests and builds `web/`, for every pull request.
+CI (`.github/workflows/ci.yml`) runs only lint and unit tests, for every
+pull request: `ruff check` and pytest on Python 3.11/3.12, and ESLint and Vitest
+for `web/`. It does not type-check or build `web/`, so run `npm run build` before
+merging a change there.
 
 See `docs/PRD.md` for the product requirements and roadmap,
 `workplan.md` for the build milestone history and `CLAUDE.md` for the

@@ -79,7 +79,7 @@ versus 3.9411 / 0.8467 / -0.3372.
 - [x] `reporting.py` — display shaping shared by Streamlit and the API
 - [x] `api.py` + `mrt serve` — read-only JSON API, serves the built frontend
 - [x] `web/` — React, TypeScript, Vite, Tailwind, uPlot
-- [x] CI job: lint, test, type-check and build `web/`
+- [x] CI job: lint and unit-test `web/` (type-check and build are run locally)
 - [ ] Build `web/` in the Docker image, and decide whether to retire Streamlit
 
 ## Conventions
