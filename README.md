@@ -477,6 +477,7 @@ for `web/`. It does not type-check or build `web/`, so run `npm run build` befor
 merging a change there.
 
 See `docs/PRD.md` for the product requirements and roadmap,
+`docs/PRD-java.md` for a proposed Java port (not started),
 `workplan.md` for the build milestone history and `CLAUDE.md` for the
 working conventions (commit frequently, keep contracts in `types.py`, etc.)
 used while building this project with Claude Code.

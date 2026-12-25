@@ -89,6 +89,10 @@ versus 3.9411 / 0.8467 / -0.3372.
 - [x] HAR volatility forecast: better forecast, not a better strategy, off by default
 - [x] Yield curve rule: did not pass, off by default (`docs/research.md`)
 
+## Phase 9 — Java port (proposed)
+- [x] `docs/PRD-java.md`: Java techniques, data architecture and phases
+- [ ] Owner decisions in its section 11
+
 ## Conventions
 - Commit after every module/file group lands; push immediately after each commit.
 - All modules import shared contracts from `macro_regime_trader.types` — do not redefine
