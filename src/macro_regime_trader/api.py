@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from macro_regime_trader.backtest.analytics import compute_metrics
 from macro_regime_trader.backtest.uncertainty import paired_sharpe_test
 from macro_regime_trader.config import get_settings
+from macro_regime_trader.data.treasury import cash_rates
 from macro_regime_trader.logging_config import get_logger
 from macro_regime_trader.reporting import (
     build_equity_comparison,
@@ -99,10 +100,13 @@ def build_response(ticker: str, start: date, end: date | None) -> BacktestRespon
     ohlcv, result = fetch_and_run(ticker, start.isoformat(), end.isoformat() if end else None)
     equity = build_equity_comparison(result, ohlcv, settings)
 
+    rates = cash_rates(ohlcv, settings)
     sharpe = None
     # Below this there are too few returns to resample.
     if len(equity) > 3:
-        test = paired_sharpe_test(equity["strategy"], equity["buy_and_hold"], settings)
+        test = paired_sharpe_test(
+            equity["strategy"], equity["buy_and_hold"], settings, cash_rate=rates
+        )
         sharpe = SharpeComparison(
             difference=test.difference.point,
             low=test.difference.low,
@@ -123,7 +127,10 @@ def build_response(ticker: str, start: date, end: date | None) -> BacktestRespon
         regimes=regimes,
         current_regime=Regime(current) if current else None,
         metrics=MetricsSet(
-            **{str(name): Metrics(**compute_metrics(equity[name], settings)) for name in equity}
+            **{
+                str(name): Metrics(**compute_metrics(equity[name], settings, rates))
+                for name in equity
+            }
         ),
         sharpe_vs_buy_and_hold=sharpe,
         trades=[

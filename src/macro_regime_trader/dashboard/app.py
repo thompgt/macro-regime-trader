@@ -20,6 +20,7 @@ import streamlit as st
 
 from macro_regime_trader.backtest.analytics import compute_metrics
 from macro_regime_trader.config import get_settings
+from macro_regime_trader.data.treasury import cash_rates
 from macro_regime_trader.reporting import (
     build_equity_comparison,
     drawdown_frame,
@@ -151,9 +152,10 @@ def main() -> None:
         st.error(f"No data returned for ticker {ticker!r} in the given range.")
         return
 
-    strategy_metrics = compute_metrics(result.equity_curve)
-    bh_metrics = compute_metrics(equity_comparison["buy_and_hold"].dropna())
-    dma_metrics = compute_metrics(equity_comparison["dma_crossover"].dropna())
+    rates = cash_rates(ohlcv, settings)
+    strategy_metrics = compute_metrics(result.equity_curve, settings, rates)
+    bh_metrics = compute_metrics(equity_comparison["buy_and_hold"].dropna(), settings, rates)
+    dma_metrics = compute_metrics(equity_comparison["dma_crossover"].dropna(), settings, rates)
 
     beats = (
         strategy_metrics["total_return"] > bh_metrics["total_return"],
