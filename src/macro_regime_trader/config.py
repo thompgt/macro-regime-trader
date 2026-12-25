@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     # Volatility targeting: exposure scales as target_vol / realized_vol so the
     # strategy carries roughly constant risk instead of constant notional.
     target_annual_vol: float = Field(default=0.16, gt=0)
+    # What sizing measures volatility with: "trailing" is the last
+    # realized_vol_window days, "har" a forecast. See docs/research.md.
+    volatility_model: Literal["trailing", "har"] = "trailing"
+    # Drop the gearing while the yield curve has been inverted within the past
+    # year. Needs historical_rates. See docs/research.md.
+    use_yield_curve: bool = False
     max_leverage: float = Field(default=1.6, gt=0)
     # Gearing applied to the risk-on book. The regime gate earns a materially
     # better Sharpe than buy-and-hold but at lower volatility, so unlevered it
