@@ -56,6 +56,14 @@ class DomainTypesTest {
     }
 
     @Test
+    void signalWithoutARegimeMustBeFlat() {
+        assertDoesNotThrow(() -> new Signal(DAY, Optional.empty(), 0, OptionalDouble.empty()));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new Signal(DAY, Optional.empty(), 1, OptionalDouble.empty()));
+    }
+
+    @Test
     void onlyAnApprovedDecisionAllowsExposure() {
         assertEquals(1.5, new RiskDecision.Approved(1.5).exposure());
         assertEquals(0, new RiskDecision.Halted(3).exposure());
@@ -108,7 +116,31 @@ class DomainTypesTest {
                 () -> new BacktestSpec("SPY", DAY, Optional.of(DAY)));
     }
 
+    @Test
+    void holdoutTickersNeedAReason() {
+        for (String ticker : Holdout.TICKERS) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> new BacktestSpec(ticker, DAY, Optional.empty()));
+        }
+        // Neither spelling nor an empty reason gets round it.
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new BacktestSpec(" ewj ", DAY, Optional.empty(), Optional.of("  ")));
+
+        BacktestSpec opened =
+                new BacktestSpec("EWJ", DAY, Optional.empty(), Optional.of(" final candidate "));
+        assertEquals(Optional.of("final candidate"), opened.holdoutReason());
+    }
+
+    @Test
+    void aReasonIsDroppedForAnOrdinaryTicker() {
+        assertEquals(
+                new BacktestSpec("SPY", DAY, Optional.empty()),
+                new BacktestSpec("SPY", DAY, Optional.empty(), Optional.of("not needed")));
+    }
+
     private static Signal signal(double exposure, OptionalDouble stop) {
-        return new Signal(DAY, Regime.SUSTAINED_BULL, exposure, stop, "test");
+        return new Signal(DAY, Optional.of(Regime.SUSTAINED_BULL), exposure, stop);
     }
 }
