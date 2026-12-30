@@ -192,3 +192,54 @@ def test_ledger_and_equity_curve_grow_one_per_step(settings: Settings) -> None:
         "equity_after",
     ]
     assert len(ledger) == len(steps)
+
+
+def _free_broker() -> MockBroker:
+    """No slippage, so that amounts are round."""
+    return MockBroker(settings=Settings(starting_balance=10_000.0, slippage_pct=0.0))
+
+
+def test_wiped_out_account_sells_everything_and_stays_closed() -> None:
+    broker = _free_broker()
+    broker.step("day 1", 100.0, 1.5, None, 0.0)
+
+    # Falling 70% loses 105% of the account, so some of the loan is never repaid.
+    fill = broker.step("day 2", 30.0, 1.5, None, 0.0)
+    assert fill.side == "sell"
+    assert broker.position_qty == 0.0
+    debt = broker.total_equity(30.0)
+    assert debt < 0.0
+
+    # Nothing is left to trade with, and a growing debt would look like a gain.
+    for price in (60.0, 200.0):
+        fill = broker.step("later", price, 1.5, 20.0, 0.05)
+        assert (fill.side, fill.financing) == ("hold", 0.0)
+        assert broker.total_equity(price) == debt
+        assert broker.stop_price is None
+
+
+def test_large_fall_that_leaves_some_equity_never_goes_short() -> None:
+    broker = _free_broker()
+    broker.step("day 1", 100.0, 1.5, None, 0.0)
+    broker.step("day 2", 35.0, 1.5, None, 0.0)
+    assert broker.position_qty > 0.0
+    assert broker.total_equity(35.0) > 0.0
+
+
+def test_stop_does_not_outlive_its_position() -> None:
+    broker = _free_broker()
+    broker.step("day 1", 100.0, 1.0, 95.0, 0.0)
+    broker.step("day 2", 97.0, 0.0, None, 0.0)
+    assert broker.stop_price is None
+
+    broker.step("day 3", 80.0, 1.0, 75.0, 0.0)
+    assert broker.stop_price == 75.0
+    assert broker.step("day 4", 81.0, 1.0, 76.0, 0.0).reason == ""
+
+
+def test_full_exit_leaves_no_fraction_of_a_share(settings: Settings) -> None:
+    broker = MockBroker(settings=settings)
+    for price in (101.37, 97.11, 103.93, 88.07):
+        broker.step("buy", price, 0.7, None)
+        broker.step("sell", price * 1.013, 0.0, None)
+        assert broker.position_qty == 0.0

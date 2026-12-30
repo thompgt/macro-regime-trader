@@ -60,3 +60,4 @@ def test_reference_covers_every_regime_and_kind_of_fill():
         "compressed_liquidity",
     }
     assert set(everything["side"]) == {"buy", "sell", "hold", "stop_loss"}
+    assert everything["equity"].min() < 0, "no scenario wipes out the account"

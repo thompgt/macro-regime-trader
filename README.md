@@ -463,7 +463,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 178 tests, no network required
+pytest -q               # 182 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```

@@ -122,6 +122,36 @@ class BrokerTest {
     }
 
     @Test
+    void aWipedOutAccountSellsEverythingAndStaysClosed() {
+        Broker broker = broker(0, 0.05, 0.02);
+        broker.step(DAY, 100, 1.5, NO_STOP, 0);
+        // Falling 70% loses 105% of the account, so some of the loan is never repaid.
+        assertInstanceOf(Fill.Sold.class, broker.step(DAY, 30, 1.5, NO_STOP, 0));
+        assertEquals(0, broker.shares());
+        double debt = broker.cash();
+        assertTrue(debt < 0);
+
+        for (double price : new double[] {60, 200}) {
+            Fill fill = broker.step(DAY, price, 1.5, OptionalDouble.of(20), 0.05);
+            assertEquals(new Fill.Held(DAY, price, 0), fill);
+            assertEquals(debt, broker.equity(price));
+            assertTrue(broker.stop().isEmpty());
+        }
+    }
+
+    @Test
+    void aStopDoesNotOutliveItsPosition() {
+        Broker broker = free();
+        broker.step(DAY, 100, 1, OptionalDouble.of(95), 0);
+        broker.step(DAY, 97, 0, NO_STOP, 0);
+        assertTrue(broker.stop().isEmpty());
+
+        broker.step(DAY, 80, 1, OptionalDouble.of(75), 0);
+        assertEquals(OptionalDouble.of(75), broker.stop());
+        assertInstanceOf(Fill.Held.class, broker.step(DAY, 81, 1, OptionalDouble.of(76), 0));
+    }
+
+    @Test
     void refusesImpossibleOrders() {
         assertThrows(
                 IllegalArgumentException.class, () -> free().step(DAY, 0, 1, NO_STOP, 0));

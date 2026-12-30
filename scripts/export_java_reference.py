@@ -62,7 +62,7 @@ SCENARIOS = {
     "cycles": settings_with(),
     "crash": settings_with(),
     # The trailing stop is off by default, so it needs a scenario of its own.
-    "stops": settings_with(use_atr_stop=True, atr_stop_multiplier=1.5, vol_scalar_smoothing=1),
+    "stops": settings_with(use_atr_stop=True, atr_stop_multiplier=3.5, vol_scalar_smoothing=1),
 }
 
 
@@ -101,12 +101,20 @@ def generated_bars(scenario: str) -> pd.DataFrame:
         return _bars(np.concatenate(legs), rng)
 
     if scenario == "stops":
-        return _bars(np.concatenate([leg(300, 0.0012, 0.009), leg(300, 0.0008, 0.012)]), rng)
+        # The dips sell a position with its stop still set, then buy again lower.
+        legs = [
+            leg(300, 0.0012, 0.009),
+            leg(80, -0.003, 0.012),
+            leg(70, 0.004, 0.012),
+            leg(60, -0.003, 0.012),
+            leg(90, 0.003, 0.012),
+        ]
+        return _bars(np.concatenate(legs), rng)
 
     returns = np.concatenate([leg(600, 0.0012, 0.007)])
     returns[330] = -0.05  # trips the circuit breaker
     returns[400:445] = 0.0  # trading stops: no volatility and no change in volume
-    returns[560] = -0.60  # trips the kill switch
+    returns[560] = -1.80  # wipes out the borrowing account, which trips the kill switch
     bars = _bars(returns, rng)
     bars.iloc[400:445, bars.columns.get_loc("volume")] = 0.0
     return bars

@@ -195,7 +195,7 @@ fill, and final metrics. Java must reproduce them on SPY, QQQ, IWM, EFA and EEM.
 |---|---|
 | Regime labels, trade dates and sides | Identical |
 | Indicators, trades, equity | Relative difference at most 1e-9 |
-| Exposure held | Absolute difference at most 1e-9, because Python leaves about 1e-16 after selling everything |
+| Exposure held | Absolute difference at most 1e-9 |
 | Sharpe, return, drawdown | Absolute difference at most 1e-9 |
 | Bootstrap, using resample indices exported from Python | Absolute difference at most 1e-9 |
 | Bootstrap, using Java's own generator | Within simulation error across several seeds. NumPy's PCG64 is not in the JDK, so identical draws are not expected |
@@ -273,15 +273,21 @@ need no database, container or web framework.
 | The infrastructure crowds out the engine | Phases 1 to 3 come first and need none of it |
 | Speed claims are misleading | Compare the same work, separate algorithm gains from language gains, publish the setup |
 
-### Known gaps in both engines
+### Broker faults found while porting, fixed 2026-12-30
 
-Found while porting. Java copies them so that the engines stay equal; a fix belongs in
-Python first. Neither affects a published result.
+Fixed in Python first, then Java. The default strategy makes the same trades as before on
+SPY, QQQ, IWM, EFA and EEM since 2015.
 
-| Gap | When it happens | Effect |
-|---|---|---|
-| The long-only account can go short | One day's fall wipes out the whole account, about 67% at 1.5x | The broker sells more than it holds, because it aims for a multiple of negative equity |
-| An old trailing stop survives a sale | Only with the optional ATR stop. The position is closed for another reason, then reopened lower | The new position is sold at once by a stop above its own purchase price |
+| Fault | Rule now |
+|---|---|
+| A one-day fall that took all the equity (about 67% at 1.5x) left the long-only account short | The account closes: it sells everything, then neither trades nor pays interest. The debt stays in the equity curve |
+| A trailing stop survived the sale of its position and could sell the next one at once | A stop ends with its position |
+
+The second fault only affected the optional ATR stop. With it fixed, the stop still gives
+a lower return and Sharpe ratio than the default on all five tickers, so it stays off.
+
+One limit remains: chaining walk-forward windows after a wiped-out one multiplies a
+negative balance, so the chained figures mean nothing from that point on.
 
 ### Speed, measured 2026-12-30
 

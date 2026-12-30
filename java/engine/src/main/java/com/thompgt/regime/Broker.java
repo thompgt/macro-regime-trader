@@ -7,6 +7,9 @@ import java.util.OptionalDouble;
 /**
  * A simulated account holding cash and one asset. It buys and sells at the close, loses slippage on
  * every trade, earns interest on idle cash and pays it on borrowed cash.
+ *
+ * <p>A fall that takes all the equity closes the account: it sells everything, then neither trades
+ * nor pays interest again.
  */
 public final class Broker {
     // Fewer shares than this are not worth an order.
@@ -62,13 +65,21 @@ public final class Broker {
             return sell(date, shares, price, financing, Fill.SellReason.STOP_LOSS);
         }
         Fill fill = rebalance(date, price, target, financing);
-        if (newStop.isPresent() && shares > 0) {
+        if (shares == 0) {
+            // The next position must not inherit a stop that may be above its own price.
+            stop = OptionalDouble.empty();
+        } else if (newStop.isPresent()) {
             stop = OptionalDouble.of(Math.max(newStop.getAsDouble(), stop.orElse(newStop.getAsDouble())));
         }
         return fill;
     }
 
     private double accrueInterest(double cashRate) {
+        boolean wipedOut = shares == 0 && cash < 0;
+        if (wipedOut) {
+            // Returns are ratios of equity, so a growing debt would be reported as a gain.
+            return 0;
+        }
         // Borrowing costs a fixed margin above what cash earns.
         double margin = account.marginRate() - account.cashRate();
         double rate = cash < 0 ? cashRate + margin : cashRate;
@@ -77,13 +88,15 @@ public final class Broker {
         return interest;
     }
 
-    private Fill rebalance(LocalDate date, double price, double target, double financing) {
+    private Fill rebalance(LocalDate date, double price, double wanted, double financing) {
         double equity = equity(price);
+        // A multiple of negative equity would be a short position.
+        double target = equity > 0 ? wanted : 0;
         double change = target * equity - shares * price;
         // Prices move exposure off its target every day. Correcting that daily would only pay
         // slippage, so small drifts are left alone. Selling everything is never put off.
         boolean withinBand =
-                target > 0 && equity > 0 && Math.abs(change) / equity < account.rebalanceBand();
+                target > 0 && Math.abs(change) / equity < account.rebalanceBand();
         if (withinBand || Math.abs(change) / price < SMALLEST_TRADE) {
             return new Fill.Held(date, price, financing);
         }
