@@ -7,6 +7,8 @@ Simulates a long-only trading account with:
 - Dynamic, ratchet-only trailing stop-loss processing.
 - Financing: interest charged on borrowed cash when approved exposure exceeds
   1x, and yield credited on idle cash, so leverage carries a real cost.
+- Closure of a wiped-out account: a fall that takes all the equity sells the
+  whole position, and nothing trades or accrues interest after that.
 
 Exposure is bounded below at 0 (no shorting) but may exceed 1x; the strategy
 layer caps it at ``Settings.max_leverage``.
@@ -42,7 +44,8 @@ class MockBroker:
     3. If a new ``stop_price`` was supplied and the resulting exposure is
        still positive, ratchet the trailing stop up to
        ``max(existing_stop, stop_price)`` -- for a long-only engine the
-       stop never loosens.
+       stop never loosens. A stop ends with its position, so the next
+       position starts with its own.
     """
 
     settings: Settings = field(default_factory=get_settings)
@@ -133,7 +136,9 @@ class MockBroker:
             fill = self._rebalance(timestamp, price, approved_exposure)
 
             # 3. Ratchet the trailing stop up, only while still holding exposure.
-            if stop_price is not None and stop_price != 0.0 and self._position_qty > 0.0:
+            if self._position_qty == 0.0:
+                self._stop_price = None
+            elif stop_price is not None and stop_price != 0.0:
                 current = self._stop_price if self._stop_price is not None else float("-inf")
                 self._stop_price = max(current, stop_price)
 
@@ -150,9 +155,14 @@ class MockBroker:
         Returns the (signed) amount applied: negative is a cost. Without this,
         leverage would be free and any exposure above 1x would look strictly
         better than it is. Borrowing costs a fixed margin over the cash rate.
+
+        A debt with no position behind it means the account was wiped out. It
+        accrues nothing, because returns are ratios of equity: a growing debt
+        would be reported as a gain.
         """
         days = self.settings.trading_days_per_year
-        if days <= 0:
+        wiped_out = self._position_qty == 0.0 and self._cash < 0.0
+        if days <= 0 or wiped_out:
             return 0.0
 
         rate = self.settings.cash_yield_rate if cash_rate is None else cash_rate
@@ -181,6 +191,9 @@ class MockBroker:
 
     def _rebalance(self, timestamp: object, price: float, approved_exposure: float) -> Fill:
         equity = self.total_equity(price)
+        if equity <= 0.0:
+            # A multiple of negative equity would be a short position.
+            approved_exposure = 0.0
         current_value = self._position_qty * price
         target_value = approved_exposure * equity
         delta_value = target_value - current_value
@@ -227,8 +240,9 @@ class MockBroker:
             )
         else:
             # Sized off the raw mark price (not fill_price) so we never sell
-            # more than the position actually holds at this valuation.
-            sell_qty = -delta_value / price
+            # more than the position actually holds at this valuation. A full
+            # exit sells the exact holding, or rounding would leave a speck.
+            sell_qty = self._position_qty if approved_exposure == 0.0 else -delta_value / price
             fill_price = price * (1 - self.settings.slippage_pct)
             proceeds = sell_qty * fill_price
             self._cash += proceeds
