@@ -3,8 +3,6 @@ package com.thompgt.regime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.IntToDoubleFunction;
@@ -13,15 +11,9 @@ import org.junit.jupiter.api.Test;
 class RegimeClassifierTest {
     private final RegimeClassifier classifier = new RegimeClassifier(EngineSettings.defaults());
 
-    /** A price path from its daily log returns, with a little noise so volatility can be ranked. */
+    /** A little noise lets volatility be ranked. */
     private static PriceSeries path(int size, IntToDoubleFunction dailyReturn) {
-        List<Bar> bars = new ArrayList<>();
-        double close = 100;
-        for (int t = 0; t < size; t++) {
-            close *= Math.exp(dailyReturn.applyAsDouble(t) + 0.002 * Math.sin(t));
-            bars.add(new Bar(LocalDate.EPOCH.plusDays(t), close, close, close, close, 1000));
-        }
-        return PriceSeries.of(bars);
+        return Paths.of(size, t -> dailyReturn.applyAsDouble(t) + 0.002 * Math.sin(t));
     }
 
     private Regime last(PriceSeries prices) {

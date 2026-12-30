@@ -87,9 +87,12 @@ public final class Broker {
         if (withinBand || Math.abs(change) / price < SMALLEST_TRADE) {
             return new Fill.Held(date, price, financing);
         }
-        return change > 0
-                ? buy(date, change, price, financing)
-                : sell(date, -change / price, price, financing, Fill.SellReason.REBALANCE);
+        if (change > 0) {
+            return buy(date, change, price, financing);
+        }
+        // Working out the quantity of a full exit from its value would leave a speck behind.
+        double quantity = target == 0 ? shares : -change / price;
+        return sell(date, quantity, price, financing, Fill.SellReason.REBALANCE);
     }
 
     private Fill buy(LocalDate date, double amount, double price, double financing) {
