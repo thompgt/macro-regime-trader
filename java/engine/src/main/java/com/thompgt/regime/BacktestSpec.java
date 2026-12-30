@@ -11,8 +11,11 @@ import java.util.regex.Pattern;
  *
  * @param end the day after the last bar wanted, or empty for everything up to the last finished
  *     session
+ * @param holdoutReason why a {@link Holdout} ticker may be looked at. Without one, such a request
+ *     cannot be created. For any other ticker it is ignored and dropped.
  */
-public record BacktestSpec(String ticker, LocalDate start, Optional<LocalDate> end) {
+public record BacktestSpec(
+        String ticker, LocalDate start, Optional<LocalDate> end, Optional<String> holdoutReason) {
 
     // The same rule as the Python engine. It excludes path separators, because the ticker
     // becomes part of a file name.
@@ -22,12 +25,24 @@ public record BacktestSpec(String ticker, LocalDate start, Optional<LocalDate> e
         ticker = ticker.strip().toUpperCase(Locale.ROOT);
         Objects.requireNonNull(start, "start");
         Objects.requireNonNull(end, "end");
-        if (!TICKER.matcher(ticker).matches()) {
-            throw new IllegalArgumentException("Not a valid ticker: '" + ticker + "'");
+        Require.that(TICKER.matcher(ticker).matches(), "Not a valid ticker: '" + ticker + "'");
+        Require.that(
+                end.isEmpty() || end.get().isAfter(start),
+                "end " + end.orElse(null) + " must be after start " + start);
+
+        holdoutReason = holdoutReason.map(String::strip).filter(reason -> !reason.isEmpty());
+        if (Holdout.TICKERS.contains(ticker)) {
+            Require.that(
+                    holdoutReason.isPresent(),
+                    ticker
+                            + " is in the locked holdout. Once you have looked at it, it can no"
+                            + " longer test a strategy fairly. Give a reason to open it.");
+        } else {
+            holdoutReason = Optional.empty();
         }
-        if (end.isPresent() && !end.get().isAfter(start)) {
-            throw new IllegalArgumentException(
-                    "end " + end.get() + " must be after start " + start);
-        }
+    }
+
+    public BacktestSpec(String ticker, LocalDate start, Optional<LocalDate> end) {
+        this(ticker, start, end, Optional.empty());
     }
 }

@@ -463,7 +463,7 @@ images/                 # charts referenced from this README
 
 ```bash
 pip install -e ".[dev]"
-pytest -q               # 175 tests, no network required
+pytest -q               # 178 tests, no network required
 ruff format . && ruff check .
 mypy src
 ```
@@ -472,17 +472,22 @@ For the React dashboard, run `mrt serve` in one terminal and `npm run dev` in
 `web/` in another. Vite reloads on save and forwards `/api` to `mrt serve`.
 `npm run lint`, `npm test` and `npm run build` are the checks.
 
-The Java engine in `java/` is an early port: so far the domain types and one
-indicator, checked against Python. Nothing in the app uses it yet. It needs any JDK
-that can run Gradle (17 or later); the build downloads JDK 25 itself.
+The Java engine in `java/` runs the whole strategy, from prices to walk-forward
+metrics, and gives the same results as Python. It does not have the bootstrap
+intervals yet, nor the two optional ideas that failed their tests. Nothing in the app
+uses it yet. It needs any JDK that can run Gradle (17 or later); the build downloads
+JDK 25 itself.
 
 ```bash
 cd java
-./gradlew build                                  # compile and test
+./gradlew build                                  # compile, test, check coverage
+./gradlew :bench:jmh                             # time and allocation of a backtest
 ```
 
-Its tests compare against files that Python writes. After changing an indicator in
-Python, run `python scripts/export_java_reference.py`, then update Java to match.
+Its tests compare every stage against files that Python writes. After changing the
+engine in Python, run `python scripts/export_java_reference.py`, then update Java to
+match. Add `--ticker SPY` to compare on real prices too; those files stay on your
+machine, and the next Gradle build picks them up.
 
 CI (`.github/workflows/ci.yml`) runs only lint and unit tests, for every
 pull request: `ruff check` and pytest on Python 3.11/3.12, and ESLint and Vitest

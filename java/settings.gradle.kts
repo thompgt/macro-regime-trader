@@ -5,4 +5,4 @@ plugins {
 
 rootProject.name = "macro-regime-trader"
 
-include("engine")
+include("engine", "bench")
