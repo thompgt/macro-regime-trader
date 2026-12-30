@@ -1,3 +1,4 @@
 .gradle/
 build/
 engine/local-reference/
+.jqwik-database
