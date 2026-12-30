@@ -23,10 +23,18 @@ class EngineProperties {
 
     @Provide
     Arbitrary<List<Step>> steps() {
-        // Falls stop at about 40%. A fall that takes the whole account is a known gap in both
-        // engines: see docs/PRD-java.md, section 10.
+        return steps(-0.5);
+    }
+
+    /** Includes falls of up to 95% in a day, which wipe out an account that borrows. */
+    @Provide
+    Arbitrary<List<Step>> stepsWithCrashes() {
+        return steps(-3);
+    }
+
+    private static Arbitrary<List<Step>> steps(double worstLogReturn) {
         return Combinators.combine(
-                        Arbitraries.doubles().between(-0.5, 0.5),
+                        Arbitraries.doubles().between(worstLogReturn, 0.5),
                         Arbitraries.of(0.0, 0.3, 0.8, 1.0, 1.5, 1.6),
                         Arbitraries.of(
                                 OptionalDouble.empty(),
@@ -50,7 +58,7 @@ class EngineProperties {
     }
 
     @Property(tries = 500)
-    void theLedgerExplainsTheAccount(@ForAll("steps") List<Step> steps) {
+    void theLedgerExplainsTheAccount(@ForAll("stepsWithCrashes") List<Step> steps) {
         Broker broker = new Broker(DEFAULTS.account());
         double cash = DEFAULTS.account().startingBalance();
         double shares = 0;
@@ -79,6 +87,12 @@ class EngineProperties {
             assertEquals(cash, broker.cash(), 1e-6);
             assertEquals(shares, broker.shares(), 1e-6);
             assertTrue(broker.shares() >= 0, "never short");
+            assertTrue(broker.shares() > 0 || broker.stop().isEmpty(), "no stop without shares");
+            if (broker.shares() == 0 && broker.cash() < 0) {
+                double debt = broker.cash();
+                broker.step(Paths.day(0), close, 1.5, OptionalDouble.empty(), 0.05);
+                assertEquals(debt, broker.equity(close), "a wiped-out account stays closed");
+            }
         }
     }
 
