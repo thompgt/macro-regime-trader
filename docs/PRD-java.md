@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Phase 1 built on 2026-12-25; later phases not started |
+| Status | Phases 1 and 2 built (2026-12-25 and 2026-12-30); later phases not started |
 | Date | 2026-12-25 |
 | Code reviewed | `master` at `905c121`, with the app running locally |
 | Scope | Personal use on one machine. Paper trading only: no live orders, no investment advice |
@@ -194,12 +194,22 @@ fill, and final metrics. Java must reproduce them on SPY, QQQ, IWM, EFA and EEM.
 | Output | Rule |
 |---|---|
 | Regime labels, trade dates and sides | Identical |
-| Indicators, exposure, equity | Relative difference at most 1e-9 |
+| Indicators, trades, equity | Relative difference at most 1e-9 |
+| Exposure held | Absolute difference at most 1e-9, because Python leaves about 1e-16 after selling everything |
 | Sharpe, return, drawdown | Absolute difference at most 1e-9 |
 | Bootstrap, using resample indices exported from Python | Absolute difference at most 1e-9 |
 | Bootstrap, using Java's own generator | Within simulation error across several seeds. NumPy's PCG64 is not in the JDK, so identical draws are not expected |
 
-Details that will otherwise cause mismatches:
+**Result, 2026-12-30: every rule except the bootstrap passes** on three generated
+scenarios and on SPY, QQQ, IWM, EFA and EEM since 2015, for the full sample and for
+walk-forward. One correction is made in the test: when volume has not changed for a
+whole window, its score is undefined, but rounding makes pandas report 0. The regime is
+the same either way.
+
+Not ported: the HAR forecast and yield curve rule, which failed their tests and are off
+by default, and the Donchian channel, which only affects a diagnostic note.
+
+Details that would otherwise cause mismatches:
 
 - Standard deviation divides by `n` for indicators but by `n - 1` for Sharpe.
 - The exponential averages use `adjust=False` and stay empty until their minimum period.
@@ -262,6 +272,29 @@ need no database, container or web framework.
 | Tiny rounding differences flip a regime at a threshold | Report the bar and margin; fix the cause, never widen the tolerance silently |
 | The infrastructure crowds out the engine | Phases 1 to 3 come first and need none of it |
 | Speed claims are misleading | Compare the same work, separate algorithm gains from language gains, publish the setup |
+
+### Known gaps in both engines
+
+Found while porting. Java copies them so that the engines stay equal; a fix belongs in
+Python first. Neither affects a published result.
+
+| Gap | When it happens | Effect |
+|---|---|---|
+| The long-only account can go short | One day's fall wipes out the whole account, about 67% at 1.5x | The broker sells more than it holds, because it aims for a multiple of negative equity |
+| An old trailing stop survives a sale | Only with the optional ATR stop. The position is closed for another reason, then reopened lower | The new position is sold at once by a stop above its own purchase price |
+
+### Speed, measured 2026-12-30
+
+About 3,373 daily bars, on the owner's PC while other programs were running, so treat
+these as rough. Java ran on generated prices and Python on SPY.
+
+| Run | Java | Python |
+|---|---|---|
+| Full backtest | about 10 ms, 1.1 MB allocated | about 1.6 s |
+| Walk-forward | about 41 ms, 7.0 MB allocated | about 15 s |
+
+Most of the gap comes from how the Python loop reads pandas rows one at a time, not from
+the language alone.
 
 ## 11. Decisions for the owner
 

@@ -93,7 +93,8 @@ versus 3.9411 / 0.8467 / -0.3372.
 - [x] `docs/PRD-java.md`: Java techniques, data architecture and phases
 - [x] Location decided: `java/` in this repository
 - [x] Phase 1: Gradle build, domain types, reference exporter, CI job, realized volatility
-- [ ] Phase 2: engine parity
+- [x] Phase 2: engine parity, on generated prices and on SPY, QQQ, IWM, EFA and EEM
+- [ ] Decide on the two broker gaps in section 10 of the PRD
 - [ ] Phase 3: parallel bootstrap
 - [ ] Remaining owner decisions in its section 11
 
